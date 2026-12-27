@@ -83,7 +83,7 @@ pub fn find_bursts(x: &[C32], fs: f32, reset_us: f32) -> Vec<Burst> {
     }
     let mut split = Vec::new();
     for b in out {
-        let level = on_level(&env[b.start..b.end]);
+        let level = on_level(&env[b.start..b.end], noise);
         // A second pass at this burst's own level drops weak clutter on either side.
         let thr = (level * 0.2).max(noise * 2.5);
         let mut cur: Option<(usize, usize)> = None;
@@ -106,18 +106,24 @@ pub fn find_bursts(x: &[C32], fs: f32, reset_us: f32) -> Vec<Burst> {
         .map(|(start, end)| Burst {
             start,
             end,
-            on_power: (on_level(&env[start..end]) - noise).max(1e-12),
+            on_power: (on_level(&env[start..end], noise) - noise).max(1e-12),
             noise_power: noise,
         })
         .collect()
 }
 
-fn on_level(env: &[f32]) -> f32 {
+/// Typical power while the carrier is on. The median matters: automatic gain control
+/// can leave the start of a transmission several times stronger than the rest.
+fn on_level(env: &[f32], noise: f32) -> f32 {
     let mut s = env.to_vec();
-    s.sort_by(f32::total_cmp);
-    let peak = s[(s.len() * 98 / 100).min(s.len() - 1)];
-    let on = &s[s.partition_point(|&v| v <= peak * 0.5)..];
-    if on.is_empty() { peak } else { on.iter().sum::<f32>() / on.len() as f32 }
+    let k = (s.len() * 98 / 100).min(s.len() - 1);
+    let peak = *s.select_nth_unstable_by(k, f32::total_cmp).1;
+    s.retain(|&v| v > (peak * 0.12).max(noise * 4.0));
+    if s.is_empty() {
+        return peak;
+    }
+    let mid = s.len() / 2;
+    *s.select_nth_unstable_by(mid, f32::total_cmp).1
 }
 
 /// Cut a long burst down to the part that holds a transmitter.
@@ -268,6 +274,19 @@ mod tests {
         let x = keyed(&[(0.0, 3000.0), (0.5, 400.0), (0.0, 3000.0), (0.5, 400.0), (0.0, 3000.0)]);
         assert_eq!(find_bursts(&x, FS, 2000.0).len(), 2);
         assert_eq!(find_bursts(&x, FS, 4000.0).len(), 1);
+    }
+
+    #[test]
+    fn a_loud_start_does_not_split_a_burst() {
+        let mut runs = vec![(0.0, 5000.0)];
+        for i in 0..400 {
+            runs.extend([(if i < 40 { 0.9 } else { 0.36 }, 300.0), (0.0, 300.0)]);
+        }
+        runs.push((0.0, 5000.0));
+        let x = keyed(&runs);
+        let b = find_bursts(&x, FS, 2000.0);
+        assert_eq!(b.len(), 1);
+        assert_eq!(ook_widths(&x, &b[0], 1).pulses.len(), 400);
     }
 
     /// Noise as strong as a carrier, as automatic gain control leaves it.
