@@ -1,3 +1,4 @@
+pub mod analyze;
 pub mod classify;
 pub mod cluster;
 pub mod iq;

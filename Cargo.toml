@@ -9,6 +9,10 @@ repository = "https://github.com/2AB5/Halfbit-rf"
 [lib]
 name = "halfbit"
 
+[[bin]]
+name = "halfbit"
+path = "src/main.rs"
+
 [profile.release]
 lto = true
 codegen-units = 1

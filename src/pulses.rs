@@ -149,6 +149,27 @@ pub fn ook_widths(x: &[C32], b: &Burst, window: usize) -> Widths {
     edges(&env, mid, (on - off) * 0.12)
 }
 
+/// Longest stretch with the carrier on, ignoring very short dropouts.
+pub fn longest_on<'a>(x: &'a [C32], b: &Burst, fs: f32) -> &'a [C32] {
+    let p: Vec<f32> = x.iter().map(|c| c.power()).collect();
+    let env = smooth(&p, ((fs * 12e-6) as usize).max(3) | 1);
+    let thr = (b.on_power * 0.25).max(b.noise_power * 2.0);
+    let hold = (fs * 20e-6) as usize;
+    let (mut best, mut cur) = ((0, 0), (0, 0));
+    for (i, &e) in env.iter().enumerate() {
+        if e > thr {
+            if i > cur.1 + hold {
+                cur.0 = i;
+            }
+            cur.1 = i + 1;
+            if cur.1 - cur.0 > best.1 - best.0 {
+                best = cur;
+            }
+        }
+    }
+    if best.1 > best.0 { &x[best.0..best.1] } else { x }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
