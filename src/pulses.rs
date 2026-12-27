@@ -1,5 +1,11 @@
 use crate::iq::C32;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Keying {
+    Ook,
+    Fsk,
+}
+
 #[derive(Clone, Debug)]
 pub struct Burst {
     pub start: usize,
@@ -149,15 +155,17 @@ pub fn ook_widths(x: &[C32], b: &Burst, window: usize) -> Widths {
     edges(&env, mid, (on - off) * 0.12)
 }
 
-/// Longest stretch with the carrier on, ignoring very short dropouts.
-pub fn longest_on<'a>(x: &'a [C32], b: &Burst, fs: f32) -> &'a [C32] {
+/// Longest stretch with the carrier on, ignoring very short dropouts, and its share
+/// of the burst's total carrier time.
+pub fn longest_on<'a>(x: &'a [C32], b: &Burst, fs: f32) -> (&'a [C32], f32) {
     let p: Vec<f32> = x.iter().map(|c| c.power()).collect();
     let env = smooth(&p, ((fs * 12e-6) as usize).max(3) | 1);
     let thr = (b.on_power * 0.25).max(b.noise_power * 2.0);
     let hold = (fs * 20e-6) as usize;
-    let (mut best, mut cur) = ((0, 0), (0, 0));
+    let (mut best, mut cur, mut total) = ((0, 0), (0, 0), 0usize);
     for (i, &e) in env.iter().enumerate() {
         if e > thr {
+            total += 1;
             if i > cur.1 + hold {
                 cur.0 = i;
             }
@@ -167,7 +175,7 @@ pub fn longest_on<'a>(x: &'a [C32], b: &Burst, fs: f32) -> &'a [C32] {
             }
         }
     }
-    if best.1 > best.0 { &x[best.0..best.1] } else { x }
+    (&x[best.0..best.1], (best.1 - best.0) as f32 / total.max(1) as f32)
 }
 
 #[cfg(test)]

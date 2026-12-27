@@ -2,7 +2,8 @@ use crate::{
     classify::{classify, Guess, Modulation},
     cluster::{clusters, main_clusters, Cluster},
     iq::C32,
-    pulses::{self, Burst, Widths},
+    pulses::{self, Burst, Keying, Widths},
+    tones::{self, Tones},
 };
 
 /// All widths are in samples.
@@ -10,6 +11,7 @@ use crate::{
 pub struct Report {
     pub start: usize,
     pub end: usize,
+    pub keying: Keying,
     pub modulation: Modulation,
     pub short: f32,
     pub long: f32,
@@ -23,7 +25,10 @@ pub struct Report {
     pub sync_units: Option<u32>,
     /// Bits of the first packet.
     pub bits: Vec<u8>,
+    /// For FSK, the midpoint of the two tones.
     pub carrier_hz: f32,
+    /// Half the tone spacing. Zero for OOK.
+    pub deviation_hz: f32,
 }
 
 /// Analyse every packet group in a recording.
@@ -47,20 +52,54 @@ pub fn analyze_burst(x: &[C32], b: &Burst, fs: f32) -> Option<Report> {
     let pad = (fs * 100e-6) as usize;
     let lo = b.start.saturating_sub(pad);
     let seg = &x[lo..(b.end + pad).min(x.len())];
+    let (on, share) = pulses::longest_on(seg, b, fs);
 
-    let mut best: Option<(f32, Guess, Widths)> = None;
-    for w in WINDOWS {
-        let v = pulses::ook_widths(seg, b, w);
-        if v.pulses.is_empty() {
-            continue;
-        }
-        let g = classify(&v.pulses, &v.gaps);
-        let s = rank(&g, v.pulses.len());
-        if best.as_ref().is_none_or(|b| s > b.0) {
-            best = Some((s, g, v));
+    // Two tones inside the longest unbroken carrier means FSK. An OOK burst is many
+    // short carriers, so none of them holds much of the total.
+    let mut fsk: Option<(f32, Guess, Widths, Tones)> = None;
+    if on.len() as f32 > fs * 600e-6 && share > 0.15 {
+        for w in WINDOWS.into_iter().take_while(|w| w * 30 <= on.len()) {
+            let f = tones::frequency(on, fs, w);
+            let f = &f[(2 * w).min(f.len() / 4)..];
+            let t = tones::tones(f);
+            if t.separation < 3.4 || t.high_hz - t.low_hz < 1500.0 {
+                continue;
+            }
+            let v = tones::fsk_widths(f, &t);
+            if v.pulses.len() < 8 {
+                continue;
+            }
+            let g = pick_polarity(&v);
+            let s = rank(&g, v.pulses.len());
+            if s > 1.0 && fsk.as_ref().is_none_or(|b| s > b.0) {
+                fsk = Some((s, g, v, t));
+            }
         }
     }
-    let (_, mut g, v) = best?;
+
+    let mut ook: Option<(f32, Guess, Widths)> = None;
+    if fsk.is_none() || share < 0.6 {
+        for w in WINDOWS {
+            let v = pulses::ook_widths(seg, b, w);
+            if v.pulses.is_empty() {
+                continue;
+            }
+            let g = classify(&v.pulses, &v.gaps, Keying::Ook);
+            let s = rank(&g, v.pulses.len());
+            if ook.as_ref().is_none_or(|b| s > b.0) {
+                ook = Some((s, g, v));
+            }
+        }
+    }
+
+    let ook_is_clear = ook.as_ref().is_some_and(|o| o.0 > 1.8 && o.2.pulses.len() >= 10);
+    if let Some((_, g, v, t)) = fsk.filter(|_| !ook_is_clear) {
+        let mut r = report(Keying::Fsk, g, &v, b.start, b.end);
+        r.carrier_hz = (t.low_hz + t.high_hz) / 2.0;
+        r.deviation_hz = (t.high_hz - t.low_hz) / 2.0;
+        return Some(r);
+    }
+    let (_, mut g, v) = ook?;
     // Receiver noise that rises and falls with the gain control can pass for a burst,
     // but its "pulses" are only a sample or two wide.
     if g.short < 2.6 {
@@ -70,9 +109,19 @@ pub fn analyze_burst(x: &[C32], b: &Burst, fs: f32) -> Option<Report> {
     // Take the ends from the pulses: the burst itself may include such noise.
     let start = lo + v.first as usize;
     let length = v.pulses.iter().chain(&v.gaps).sum::<f32>();
-    let mut r = report(g, &v, start, start + length as usize);
-    r.carrier_hz = carrier(pulses::longest_on(seg, b, fs), fs);
+    let mut r = report(Keying::Ook, g, &v, start, start + length as usize);
+    r.carrier_hz = carrier(if on.is_empty() { seg } else { on }, fs);
     Some(r)
+}
+
+/// FSK has no natural "off", so pulse-width codes may appear on either tone.
+fn pick_polarity(v: &Widths) -> Guess {
+    let a = classify(&v.pulses, &v.gaps, Keying::Fsk);
+    if matches!(a.modulation, Modulation::Pwm | Modulation::Manchester) || v.gaps.len() < 8 {
+        return a;
+    }
+    let b = classify(&v.gaps, &v.pulses[1..], Keying::Fsk);
+    if b.modulation == Modulation::Pwm { b } else { a }
 }
 
 /// Prefer models that explain the widths, then windows that keep more edges.
@@ -85,13 +134,14 @@ fn rank(g: &Guess, edges: usize) -> f32 {
     1.0 + g.fit + 0.02 * (edges as f32).ln() - tiny
 }
 
-fn report(g: Guess, v: &Widths, start: usize, end: usize) -> Report {
+fn report(keying: Keying, g: Guess, v: &Widths, start: usize, end: usize) -> Report {
     let longest = v.pulses.iter().skip(1).copied().fold(0.0, f32::max);
     let gaps = clusters(&v.gaps);
     let sync = (g.short > 0.0 && v.pulses.len() > 1 && v.pulses[0] > longest * 1.4).then(|| (v.pulses[0] / g.short).round() as u32);
     Report {
         start,
         end,
+        keying,
         modulation: g.modulation,
         short: g.short,
         long: g.long,
@@ -102,6 +152,7 @@ fn report(g: Guess, v: &Widths, start: usize, end: usize) -> Report {
         sync_units: sync,
         bits: g.bits,
         carrier_hz: 0.0,
+        deviation_hz: 0.0,
     }
 }
 
@@ -194,6 +245,33 @@ mod tests {
         assert!((r[0].short * us - 122.0).abs() < 1.0, "{}", r[0].short * us);
         assert!((r[0].start as f32 * us - 5000.0).abs() < 20.0, "{}", r[0].start);
         assert!((r[0].carrier_hz + 31_400.0).abs() < 100.0, "{}", r[0].carrier_hz);
+    }
+
+    #[test]
+    fn measures_an_fsk_burst() {
+        let mut seed = 3u32;
+        let mut phase = 0f32;
+        let x: Vec<C32> = (0..12_000)
+            .map(|n| {
+                let chip = (n as f32 - 2500.0) / (100e-6 * FS);
+                let (on, bit) = match chip as usize {
+                    c if chip >= 0.0 && c < 32 => (1.0, c % 2 == 0),
+                    c if chip >= 0.0 && c < 160 => (1.0, (0x9A3C_51E6_D417_0F2B_u64 >> (c % 64)) & 1 == 1),
+                    _ => (0.0, false),
+                };
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = 0.05 * ((seed >> 8) as f32 / 16_777_216.0 - 0.5);
+                phase = (phase + (12_000.0 + if bit { 30_000.0 } else { -30_000.0 }) / FS).fract();
+                let (s, c) = (std::f32::consts::TAU * phase).sin_cos();
+                C32 { re: 0.4 * on * c + noise, im: 0.4 * on * s - noise }
+            })
+            .collect();
+        let r = analyze(&x, FS);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].keying, r[0].modulation), (Keying::Fsk, Modulation::Nrz));
+        assert!((r[0].short / FS * 1e6 - 100.0).abs() < 1.0, "{}", r[0].short);
+        assert!((r[0].carrier_hz - 12_000.0).abs() < 500.0, "{}", r[0].carrier_hz);
+        assert!((r[0].deviation_hz - 30_000.0).abs() < 500.0, "{}", r[0].deviation_hz);
     }
 
     #[test]

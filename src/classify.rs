@@ -1,5 +1,6 @@
 use crate::{
     cluster::*,
+    pulses::Keying,
     unit::{fit_unit, runs},
 };
 
@@ -91,7 +92,7 @@ fn preamble(p: &[f32], g: &[f32]) -> usize {
 }
 
 /// Work out the line code from alternating pulse and gap widths.
-pub fn classify(p: &[f32], g: &[f32]) -> Guess {
+pub fn classify(p: &[f32], g: &[f32], keying: Keying) -> Guess {
     let none = Guess { modulation: Modulation::Unknown, short: 0.0, long: 0.0, fit: 0.0, bits: vec![] };
     if p.len() < 6 {
         return none;
@@ -135,16 +136,17 @@ pub fn classify(p: &[f32], g: &[f32]) -> Guess {
     let (p, g) = (&p[cut..], &g[cut..]);
     let (pa, ga, pc) = (clusters(p), clusters(g), main_clusters(&clusters(p)));
     let share = |f: &dyn Fn(usize) -> bool| (0..g.len()).filter(|&i| f(i)).count() as f32 / g.len() as f32;
+    let fsk = keying == Keying::Fsk;
 
     // PWM: two pulse widths, and the pulse decides the gap after it (or before it).
-    if let Some((a, b)) = top_two(&pa, 0.8) {
+    if let Some((a, b)) = top_two(&pa, if fsk { 0.9 } else { 0.8 }) {
         let gap_next_to = |c: &Cluster, before: usize| {
             let mut v: Vec<f32> = (0..g.len().min(p.len() - before)).filter(|&i| is(p[i + before], c)).map(|i| g[i]).collect();
             v.sort_by(f32::total_cmp);
             let mid = v.get(v.len() / 2).copied().unwrap_or(0.0);
             (v.iter().filter(|&&x| (x - mid).abs() < mid * 0.15 + 1.5).count(), v.len())
         };
-        let ok = |v: (usize, usize)| v.0 as f32 >= v.1 as f32 * 0.7;
+        let ok = |v: (usize, usize)| v.0 as f32 >= v.1 as f32 * if fsk { 0.9 } else { 0.7 };
         let fixed = |before: usize| {
             let (x, y) = (gap_next_to(&a, before), gap_next_to(&b, before));
             ok(x) && ok(y) && x.0 + y.0 >= 6
@@ -154,7 +156,7 @@ pub fn classify(p: &[f32], g: &[f32]) -> Guess {
             return Guess { modulation: Modulation::Pwm, short: a.mean, long: b.mean, fit: share(&|i| is(p[i], &a) || is(p[i], &b)), bits };
         }
     }
-    if pc.len() == 1 && main_clusters(&ga).len() >= 3 {
+    if !fsk && pc.len() == 1 && main_clusters(&ga).len() >= 3 {
         // Pulses at whole multiples of a bit period?
         let periods: Vec<f32> = p.iter().zip(g).map(|(a, b)| a + b).collect();
         if let Some(u) = fit_unit(&periods, &[]).filter(|u| u.error < 0.1) {
@@ -167,8 +169,9 @@ pub fn classify(p: &[f32], g: &[f32]) -> Guess {
             }
         }
     }
-    // PPM: one pulse width, two gap widths.
-    if pa.iter().map(|c| c.count).max().unwrap_or(0) * 10 >= p.len() * 8 {
+    // PPM: one pulse width, two gap widths. No rtl_433 decoder uses this with FSK, where
+    // it is a sign of NRZ data that is mostly idle.
+    if !fsk && pa.iter().map(|c| c.count).max().unwrap_or(0) * 10 >= p.len() * 8 {
         if let Some((a, b)) = top_two(&ga, 0.75) {
             let bits = first_packet(g, p, g, &a, &b);
             return Guess { modulation: Modulation::Ppm, short: a.mean, long: b.mean, fit: share(&|i| is(g[i], &a) || is(g[i], &b)), bits };
@@ -202,7 +205,7 @@ mod tests {
 
     fn check(chips: &[u8], modulation: Modulation, short: f32, long: f32) -> Guess {
         let (p, g) = widths(chips, 40.0);
-        let r = classify(&p, &g);
+        let r = classify(&p, &g, Keying::Ook);
         assert_eq!(r.modulation, modulation);
         assert!((r.short - short).abs() < 0.5 && (r.long - long).abs() < 0.5, "{} {}", r.short, r.long);
         r
@@ -235,6 +238,6 @@ mod tests {
 
     #[test]
     fn a_few_pulses_are_not_enough() {
-        assert_eq!(classify(&[40.0; 4], &[40.0; 3]).modulation, Modulation::Unknown);
+        assert_eq!(classify(&[40.0; 4], &[40.0; 3], Keying::Ook).modulation, Modulation::Unknown);
     }
 }

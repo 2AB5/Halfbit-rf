@@ -1,4 +1,4 @@
-use halfbit::{analyze, classify::Modulation, cluster::Cluster, iq};
+use halfbit::{analyze, classify::Modulation, cluster::Cluster, iq, pulses::Keying};
 use std::{path::Path, process::exit};
 
 const USAGE: &str = "usage: halfbit analyze FILE [-s RATE] [--json]
@@ -32,6 +32,7 @@ fn report(x: &[iq::C32], fs: f32, json: bool) {
     let us = 1e6 / fs;
     for r in analyze::analyze(x, fs) {
         let (short, long, reset) = (r.short * us, r.long * us, r.reset * us * 1.5 + r.short * us * 3.0);
+        let keying = if r.keying == Keying::Fsk { "FSK" } else { "OOK" };
         let (code, long_out) = match r.modulation {
             Modulation::Manchester => ("MC_ZEROBIT", 0.0),
             Modulation::Pwm => ("PWM", long),
@@ -41,16 +42,20 @@ fn report(x: &[iq::C32], fs: f32, json: bool) {
         };
         if json {
             println!(
-                "{{\"start\":{:.6},\"end\":{:.6},\"keying\":\"OOK\",\"modulation\":\"{:?}\",\"code\":\"{code}\",\"short_us\":{short:.1},\"long_us\":{long:.1},\"fit\":{:.3},\"carrier_hz\":{:.0}}}",
-                r.start as f32 / fs, r.end as f32 / fs, r.modulation, r.fit, r.carrier_hz
+                "{{\"start\":{:.6},\"end\":{:.6},\"keying\":\"{keying}\",\"modulation\":\"{:?}\",\"code\":\"{code}\",\"short_us\":{short:.1},\"long_us\":{long:.1},\"fit\":{:.3},\"carrier_hz\":{:.0},\"deviation_hz\":{:.0}}}",
+                r.start as f32 / fs, r.end as f32 / fs, r.modulation, r.fit, r.carrier_hz, r.deviation_hz
             );
             continue;
         }
         if r.modulation == Modulation::Unknown && r.pulses.iter().map(|c| c.count).sum::<usize>() < 6 {
             continue;
         }
-        println!("OOK burst at {:.4} s, {:.2} ms long", r.start as f32 / fs, (r.end - r.start) as f32 * us / 1e3);
-        println!("  carrier {:+.2} kHz", r.carrier_hz / 1e3);
+        println!("{keying} burst at {:.4} s, {:.2} ms long", r.start as f32 / fs, (r.end - r.start) as f32 * us / 1e3);
+        if r.keying == Keying::Fsk {
+            println!("  centre {:+.1} kHz, deviation {:.1} kHz", r.carrier_hz / 1e3, r.deviation_hz / 1e3);
+        } else {
+            println!("  carrier {:+.2} kHz", r.carrier_hz / 1e3);
+        }
         let show = |c: &[Cluster]| c.iter().map(|c| format!("{:.0} us x{}", c.mean * us, c.count)).collect::<Vec<_>>().join(", ");
         println!("  pulses: {}\n  gaps:   {}", show(&r.pulses), show(&r.gaps));
         if r.modulation == Modulation::Unknown {
@@ -63,6 +68,6 @@ fn report(x: &[iq::C32], fs: f32, json: bool) {
         }
         let hex: String = r.bits.chunks(4).map(|c| format!("{:x}", c.iter().fold(0, |a, b| a << 1 | b) << (4 - c.len()))).collect();
         println!("  first packet: {{{}}}{hex}", r.bits.len());
-        println!("  rtl_433 -X 'n=name,m=OOK_{code},s={short:.0},l={long_out:.0},r={reset:.0}'");
+        println!("  rtl_433 -X 'n=name,m={keying}_{code},s={short:.0},l={long_out:.0},r={reset:.0}'");
     }
 }
