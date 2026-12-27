@@ -26,6 +26,8 @@ pub struct Guess {
     pub long: f32,
     /// Share of the widths that fit the model.
     pub fit: f32,
+    /// How far widths stray from the fitted unit, as a share of it. Manchester only.
+    pub error: f32,
     /// Bits of the first packet.
     pub bits: Vec<u8>,
 }
@@ -93,7 +95,7 @@ fn preamble(p: &[f32], g: &[f32]) -> usize {
 
 /// Work out the line code from alternating pulse and gap widths.
 pub fn classify(p: &[f32], g: &[f32], keying: Keying) -> Guess {
-    let none = Guess { modulation: Modulation::Unknown, short: 0.0, long: 0.0, fit: 0.0, bits: vec![] };
+    let none = Guess { modulation: Modulation::Unknown, short: 0.0, long: 0.0, fit: 0.0, error: 0.0, bits: vec![] };
     if p.len() < 6 {
         return none;
     }
@@ -126,6 +128,7 @@ pub fn classify(p: &[f32], g: &[f32], keying: Keying) -> Guess {
                 short: u.t,
                 long: 0.0,
                 fit: (singles + doubles) as f32 / r.len() as f32,
+                error: u.error,
                 bits,
             };
         }
@@ -153,7 +156,7 @@ pub fn classify(p: &[f32], g: &[f32], keying: Keying) -> Guess {
         };
         if fixed(0) || fixed(1) {
             let bits = first_packet(p, p, g, &a, &b);
-            return Guess { modulation: Modulation::Pwm, short: a.mean, long: b.mean, fit: share(&|i| is(p[i], &a) || is(p[i], &b)), bits };
+            return Guess { modulation: Modulation::Pwm, short: a.mean, long: b.mean, fit: share(&|i| is(p[i], &a) || is(p[i], &b)), error: 0.0, bits };
         }
     }
     if !fsk && pc.len() == 1 && main_clusters(&ga).len() >= 3 {
@@ -165,7 +168,7 @@ pub fn classify(p: &[f32], g: &[f32], keying: Keying) -> Guess {
                     let k = (x / u.t).round().clamp(1.0, 64.0) as usize;
                     std::iter::once(1).chain(std::iter::repeat_n(0, k - 1))
                 });
-                return Guess { modulation: Modulation::Rz, short: pc[0].mean, long: u.t, fit: 1.0 - u.error, bits: bits.collect() };
+                return Guess { modulation: Modulation::Rz, short: pc[0].mean, long: u.t, fit: 1.0 - u.error, error: 0.0, bits: bits.collect() };
             }
         }
     }
@@ -174,12 +177,12 @@ pub fn classify(p: &[f32], g: &[f32], keying: Keying) -> Guess {
     if !fsk && pa.iter().map(|c| c.count).max().unwrap_or(0) * 10 >= p.len() * 8 {
         if let Some((a, b)) = top_two(&ga, 0.75) {
             let bits = first_packet(g, p, g, &a, &b);
-            return Guess { modulation: Modulation::Ppm, short: a.mean, long: b.mean, fit: share(&|i| is(g[i], &a) || is(g[i], &b)), bits };
+            return Guess { modulation: Modulation::Ppm, short: a.mean, long: b.mean, fit: share(&|i| is(g[i], &a) || is(g[i], &b)), error: 0.0, bits };
         }
     }
     if let Some(u) = unit.filter(|u| u.error < 0.2) {
         let bits = runs(p, g, &u).into_iter().take_while(|r| r.1 < 64).flat_map(|(v, n)| std::iter::repeat_n(v, n)).collect();
-        return Guess { modulation: Modulation::Nrz, short: u.t, long: u.t, fit: 1.0 - u.error, bits };
+        return Guess { modulation: Modulation::Nrz, short: u.t, long: u.t, fit: 1.0 - u.error, error: 0.0, bits };
     }
     none
 }

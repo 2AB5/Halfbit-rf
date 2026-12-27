@@ -77,20 +77,17 @@ pub fn analyze_burst(x: &[C32], b: &Burst, fs: f32) -> Option<Report> {
         }
     }
 
-    let mut ook: Option<(f32, Guess, Widths)> = None;
+    let mut tried: Vec<(f32, Guess, Widths)> = Vec::new();
     if fsk.is_none() || share < 0.6 {
         for w in WINDOWS {
             let v = pulses::ook_widths(seg, b, w);
-            if v.pulses.is_empty() {
-                continue;
-            }
-            let g = classify(&v.pulses, &v.gaps, Keying::Ook);
-            let s = rank(&g, v.pulses.len());
-            if ook.as_ref().is_none_or(|b| s > b.0) {
-                ook = Some((s, g, v));
+            if !v.pulses.is_empty() {
+                let g = classify(&v.pulses, &v.gaps, Keying::Ook);
+                tried.push((rank(&g, v.pulses.len()), g, v));
             }
         }
     }
+    let ook = pick(tried);
 
     let ook_is_clear = ook.as_ref().is_some_and(|o| o.0 > 1.8 && o.2.pulses.len() >= 10);
     if let Some((_, g, v, t)) = fsk.filter(|_| !ook_is_clear) {
@@ -122,6 +119,27 @@ fn pick_polarity(v: &Widths) -> Guess {
     }
     let b = classify(&v.gaps, &v.pulses[1..], Keying::Fsk);
     if b.modulation == Modulation::Pwm { b } else { a }
+}
+
+/// The best rank decides the modulation. Among windows that agree on Manchester and
+/// rank about as well, the closest fit then gives the best chip length.
+fn pick(mut tried: Vec<(f32, Guess, Widths)>) -> Option<(f32, Guess, Widths)> {
+    let mut best = 0;
+    for i in 1..tried.len() {
+        if tried[i].0 > tried[best].0 {
+            best = i;
+        }
+    }
+    let top = tried.get(best)?.0;
+    if tried[best].1.modulation == Modulation::Manchester {
+        for i in 0..tried.len() {
+            let t = &tried[i];
+            if t.1.modulation == Modulation::Manchester && t.0 > top - 0.03 && t.1.error < tried[best].1.error {
+                best = i;
+            }
+        }
+    }
+    Some(tried.swap_remove(best))
 }
 
 /// Prefer models that explain the widths, then windows that keep more edges.
@@ -272,6 +290,19 @@ mod tests {
         assert!((r[0].short / FS * 1e6 - 100.0).abs() < 1.0, "{}", r[0].short);
         assert!((r[0].carrier_hz - 12_000.0).abs() < 500.0, "{}", r[0].carrier_hz);
         assert!((r[0].deviation_hz - 30_000.0).abs() < 500.0, "{}", r[0].deviation_hz);
+    }
+
+    #[test]
+    fn closest_fit_wins_among_equal_ranks() {
+        let guess = |modulation, short, error| Guess { modulation, short, long: 0.0, fit: 1.0, error, bits: vec![] };
+        let tried = vec![
+            (2.11, guess(Modulation::Manchester, 70.5, 0.060), Widths::default()),
+            (2.10, guess(Modulation::Manchester, 73.5, 0.002), Widths::default()),
+            (2.09, guess(Modulation::Pwm, 60.0, 0.0), Widths::default()),
+            (1.50, guess(Modulation::Manchester, 40.0, 0.001), Widths::default()),
+        ];
+        assert_eq!(pick(tried).unwrap().1.short, 73.5);
+        assert!(pick(vec![]).is_none());
     }
 
     #[test]
