@@ -60,7 +60,17 @@ pub fn analyze_burst(x: &[C32], b: &Burst, fs: f32) -> Option<Report> {
     // short carriers, so none of them holds much of the total.
     let mut fsk: Option<(f32, Guess, Widths, Tones)> = None;
     if on.len() as f32 > fs * 600e-6 && share > 0.15 {
+        // Look for two tones in a short piece before spending time on all of it.
+        let piece = &on[..on.len().min((fs * 20e-3) as usize)];
+        let two_tones = |w: usize, x: &[C32]| {
+            let f = tones::frequency(x, fs, w);
+            let t = tones::tones(&f[(2 * w).min(f.len() / 4)..]);
+            t.separation >= 3.0 && t.high_hz - t.low_hz >= 1200.0
+        };
         for w in WINDOWS.into_iter().take_while(|w| w * 30 <= on.len()) {
+            if piece.len() < on.len() && !two_tones(w, piece) {
+                continue;
+            }
             let f = tones::frequency(on, fs, w);
             let f = &f[(2 * w).min(f.len() / 4)..];
             let t = tones::tones(f);
@@ -109,7 +119,8 @@ pub fn analyze_burst(x: &[C32], b: &Burst, fs: f32) -> Option<Report> {
     let start = lo + v.first as usize;
     let length = v.pulses.iter().chain(&v.gaps).sum::<f32>();
     let mut r = report(Keying::Ook, g, &v, start, start + length as usize);
-    r.carrier_hz = carrier(if on.is_empty() { seg } else { on }, fs);
+    let on = if on.is_empty() { seg } else { on };
+    r.carrier_hz = carrier(&on[..on.len().min(1 << 16)], fs);
     Some(r)
 }
 
