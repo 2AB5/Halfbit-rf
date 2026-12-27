@@ -24,7 +24,7 @@ pub struct Widths {
     pub gaps: Vec<f32>,
 }
 
-fn smooth(p: &[f32], n: usize) -> Vec<f32> {
+pub(crate) fn smooth(p: &[f32], n: usize) -> Vec<f32> {
     if n <= 1 {
         return p.to_vec();
     }
@@ -115,7 +115,7 @@ fn on_level(env: &[f32]) -> f32 {
 }
 
 /// An edge must clear `mid` by `margin` to count, but is timed where it crossed `mid`.
-fn edges(v: &[f32], mid: f32, margin: f32) -> Widths {
+pub(crate) fn edges(v: &[f32], mid: f32, margin: f32) -> Widths {
     let mut w = Widths::default();
     let mut high = false;
     let mut cross = 0f32;
