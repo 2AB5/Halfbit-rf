@@ -120,6 +120,40 @@ fn on_level(env: &[f32]) -> f32 {
     if on.is_empty() { peak } else { on.iter().sum::<f32>() / on.len() as f32 }
 }
 
+/// Cut a long burst down to the part that holds a transmitter.
+///
+/// A carrier's power is steady and noise is not, at any receiver gain. Power alone
+/// cannot tell them apart when automatic gain control lifts the noise between
+/// transmissions. Returns `None` if a long burst holds no steady carrier at all.
+pub fn trim(x: &[C32], b: &Burst, fs: f32) -> Option<Burst> {
+    if (b.end - b.start) as f32 <= fs * 0.1 {
+        return Some(b.clone());
+    }
+    let n = ((fs * 25e-6) as usize).max(16);
+    let group = ((fs * 5e-3) as usize / n).max(8);
+    let steady: Vec<bool> = x[b.start..b.end]
+        .chunks_exact(n)
+        .map(|c| {
+            let (s, q) = c.iter().map(|c| c.power()).fold((0f32, 0f32), |(s, q), p| (s + p, q + p * p));
+            let mean = s / n as f32;
+            mean > b.on_power * 0.25 && q / n as f32 - mean * mean < 0.4 * mean * mean
+        })
+        .collect();
+    // Many steady blocks, or three in a row for codes that are mostly silence.
+    let holds = |g: &[bool]| g.iter().filter(|&&s| s).count() * 6 >= g.len() || g.windows(3).any(|w| w == [true; 3]);
+    let groups: Vec<bool> = steady.chunks(group).map(holds).collect();
+    let first = groups.iter().position(|&g| g)?;
+    let last = groups.iter().rposition(|&g| g)?;
+    // The first and last pulses may lie just outside those groups.
+    let from = first.saturating_sub(1) * group;
+    let to = ((last + 2) * group).min(steady.len());
+    let lead = steady[from..to].iter().position(|&s| s)?;
+    let tail = steady[from..to].iter().rposition(|&s| s)?;
+    let start = b.start + (from + lead).saturating_sub(2) * n;
+    let end = (b.start + (from + tail + 3) * n).min(b.end);
+    Some(Burst { start, end, ..b.clone() })
+}
+
 /// An edge must clear `mid` by `margin` to count, but is timed where it crossed `mid`.
 pub(crate) fn edges(v: &[f32], mid: f32, margin: f32) -> Widths {
     let mut w = Widths::default();
@@ -234,6 +268,45 @@ mod tests {
         let x = keyed(&[(0.0, 3000.0), (0.5, 400.0), (0.0, 3000.0), (0.5, 400.0), (0.0, 3000.0)]);
         assert_eq!(find_bursts(&x, FS, 2000.0).len(), 2);
         assert_eq!(find_bursts(&x, FS, 4000.0).len(), 1);
+    }
+
+    /// Noise as strong as a carrier, as automatic gain control leaves it.
+    fn noise(n: usize) -> impl Iterator<Item = C32> {
+        let mut seed = 11u32;
+        let mut unit = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 8) as f32 + 1.0) / 16_777_217.0
+        };
+        (0..n).map(move |_| {
+            let r = 0.2 * (-2.0 * unit().ln()).sqrt();
+            let (s, c) = (std::f32::consts::TAU * unit()).sin_cos();
+            C32 { re: r * c, im: r * s }
+        })
+    }
+
+    #[test]
+    fn trim_keeps_only_the_transmitter() {
+        let mut runs = Vec::new();
+        for _ in 0..100 {
+            runs.extend([(0.3, 500.0), (0.0, 500.0)]);
+        }
+        let mut x: Vec<C32> = noise(50_000).collect();
+        x.extend(keyed(&runs));
+        x.extend(noise(50_000));
+        let whole = Burst { start: 0, end: x.len(), on_power: 0.09, noise_power: 1e-4 };
+        let b = trim(&x, &whole, FS).unwrap();
+        assert!((47_400..=50_000).contains(&b.start), "{}", b.start);
+        assert!((74_800..=77_600).contains(&b.end), "{}", b.end);
+    }
+
+    #[test]
+    fn trim_drops_long_noise() {
+        let x: Vec<C32> = noise(100_000).collect();
+        let whole = Burst { start: 0, end: x.len(), on_power: 0.09, noise_power: 1e-4 };
+        assert!(trim(&x, &whole, 2_500_000.0).is_some());
+        let slow: Vec<C32> = noise(1_000_000).collect();
+        let whole = Burst { end: slow.len(), ..whole };
+        assert!(trim(&slow, &whole, 2_500_000.0).is_none());
     }
 
     #[test]

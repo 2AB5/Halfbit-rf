@@ -40,7 +40,9 @@ pub fn analyze(x: &[C32], fs: f32) -> Vec<Report> {
         if b.snr_db() < 7.5 {
             continue;
         }
-        out.extend(analyze_burst(x, &b, fs));
+        if let Some(b) = pulses::trim(x, &b, fs) {
+            out.extend(analyze_burst(x, &b, fs));
+        }
     }
     out
 }
