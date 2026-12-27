@@ -15,6 +15,15 @@ impl Burst {
     }
 }
 
+/// Alternating widths in samples. `gaps[i]` follows `pulses[i]`; the last pulse has no gap.
+#[derive(Clone, Debug, Default)]
+pub struct Widths {
+    /// Offset of the first edge from the start of the sliced signal.
+    pub first: f32,
+    pub pulses: Vec<f32>,
+    pub gaps: Vec<f32>,
+}
+
 fn smooth(p: &[f32], n: usize) -> Vec<f32> {
     if n <= 1 {
         return p.to_vec();
@@ -105,6 +114,41 @@ fn on_level(env: &[f32]) -> f32 {
     if on.is_empty() { peak } else { on.iter().sum::<f32>() / on.len() as f32 }
 }
 
+/// An edge must clear `mid` by `margin` to count, but is timed where it crossed `mid`.
+fn edges(v: &[f32], mid: f32, margin: f32) -> Widths {
+    let mut w = Widths::default();
+    let mut high = false;
+    let mut cross = 0f32;
+    let mut last: Option<f32> = None;
+    for i in 1..v.len() {
+        let (p, q) = (v[i - 1], v[i]);
+        if (p > mid) != (q > mid) {
+            cross = i as f32 - 1.0 + (mid - p) / (q - p);
+        }
+        if (!high && q > mid + margin) || (high && q < mid - margin) {
+            high = !high;
+            match last {
+                None => w.first = cross,
+                Some(l) if high => w.gaps.push(cross - l),
+                Some(l) => w.pulses.push(cross - l),
+            }
+            last = Some(cross);
+        }
+    }
+    w.gaps.truncate(w.pulses.len().saturating_sub(1));
+    w
+}
+
+/// Pulse and gap widths, slicing at half the carrier amplitude. Smoothing over `window`
+/// samples stretches pulses, and shortens gaps, by about half of it.
+pub fn ook_widths(x: &[C32], b: &Burst, window: usize) -> Widths {
+    let p: Vec<f32> = x.iter().map(|c| c.power()).collect();
+    let env: Vec<f32> = smooth(&p, window).iter().map(|v| v.max(0.0).sqrt()).collect();
+    let (on, off) = ((b.on_power + b.noise_power).sqrt(), b.noise_power.sqrt());
+    let mid = (on + off) / 2.0;
+    edges(&env, mid, (on - off) * 0.12)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +179,25 @@ mod tests {
     fn noise_power_has_a_floor() {
         assert!(noise_power(&[], FS) > 0.0);
         assert!(noise_power(&[C32::default(); 4096], FS) > 0.0);
+    }
+
+    #[test]
+    fn widths_match_the_keying() {
+        let x = keyed(&[(0.0, 5000.0), (0.5, 500.0), (0.0, 250.0), (0.5, 250.0), (0.0, 500.0), (0.5, 250.0), (0.0, 5000.0)]);
+        let bursts = find_bursts(&x, FS, 2000.0);
+        assert_eq!(bursts.len(), 1);
+        let w = ook_widths(&x, &bursts[0], 1);
+        let us = |v: &[f32]| v.iter().map(|w| w / FS * 1e6).collect::<Vec<_>>();
+        for (got, want) in us(&w.pulses).iter().zip([500.0, 250.0, 250.0]) {
+            assert!((got - want).abs() < 4.1, "pulse {got}, expected {want}");
+        }
+        for (got, want) in us(&w.gaps).iter().zip([250.0, 500.0]) {
+            assert!((got - want).abs() < 4.1, "gap {got}, expected {want}");
+        }
+        assert_eq!((w.pulses.len(), w.gaps.len()), (3, 2));
+
+        let stretch = ook_widths(&x, &bursts[0], 9).pulses[0] - w.pulses[0];
+        assert!((stretch - 4.5).abs() < 1.0, "stretched by {stretch} samples");
     }
 
     #[test]
