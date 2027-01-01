@@ -309,6 +309,14 @@ fn slice(m: &Mixed, start: f32, len: f32, p: &Protocol, energies: &mut Vec<(f32,
         energies.push((d(prev.0, h), l.map_or(0.0, |l| d(prev.1.unwrap_or_default(), l))));
         prev = (h, l);
     }
+    // Ignition and switching noise comes in spikes far stronger than any signal. Capped,
+    // a few of them cannot pass for a whole packet.
+    let mut level: Vec<f32> = energies.iter().map(|e| e.0 + e.1).collect();
+    let typical = level.len() * 3 / 4;
+    let cap = 2.0 * *level.select_nth_unstable_by(typical, f32::total_cmp).1;
+    for e in energies.iter_mut() {
+        *e = (e.0.min(cap), e.1.min(cap));
+    }
     let fsk = m.low.is_some();
     let (mut right, mut wrong, mut n_right, mut n_wrong) = (0f32, 0f32, 0f32, 0f32);
     let mut count = |chip: u8, e: (f32, f32)| {

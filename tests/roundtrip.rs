@@ -76,6 +76,21 @@ fn every_protocol_survives_a_round_trip() {
 }
 
 #[test]
+fn spikes_are_not_packets() {
+    let mut rng = Rng(77);
+    let mut x: Vec<C32> = (0..1_000_000).map(|_| rng.pair()).map(|(i, q)| C32 { re: 0.01 * i, im: 0.01 * q }).collect();
+    for n in 0..4000 {
+        let at = 250 * n + (rng.unit() * 200.0) as usize;
+        let size = 0.9 * rng.unit();
+        for s in &mut x[at..at + 4] {
+            s.re += size;
+        }
+    }
+    let got = decode::all(&x, FS, &protocol::ALL, &Default::default());
+    assert!(got.is_empty(), "{} false packets", got.len());
+}
+
+#[test]
 fn a_fading_packet_is_read() {
     for p in protocol::ALL {
         for rising in [false, true] {
