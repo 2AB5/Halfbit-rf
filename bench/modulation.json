@@ -1,0 +1,14 @@
+{
+ "used in development": {
+  "recordings": 984,
+  "devices": 310,
+  "halfbit": 828,
+  "rtl_433": 368
+ },
+ "never used": {
+  "recordings": 2347,
+  "devices": 148,
+  "halfbit": 2157,
+  "rtl_433": 1044
+ }
+}

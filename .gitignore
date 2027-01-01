@@ -2,3 +2,4 @@ target/
 recordings/
 *.cu8
 *.cs16
+bench/rtl_433_tests/
