@@ -76,6 +76,24 @@ fn every_protocol_survives_a_round_trip() {
 }
 
 #[test]
+fn a_fading_packet_is_read() {
+    for p in protocol::ALL {
+        for rising in [false, true] {
+            let (mut x, data) = recording(p, 30.0, 11_000.0, 1.0);
+            let (from, len) = (10_000, x.len() - 20_000);
+            for (i, s) in x.iter_mut().enumerate() {
+                let along = (i.saturating_sub(from) as f32 / len as f32).min(1.0);
+                let amp = 10f32.powf(-0.75 * if rising { 1.0 - along } else { along });
+                *s = C32 { re: s.re * amp, im: s.im * amp };
+            }
+            let got = decode::matched(&x, FS, p, &Default::default());
+            assert_eq!(got.len(), 1, "{} rising {rising}", p.name);
+            assert_eq!(got[0].data, data, "{} rising {rising}", p.name);
+        }
+    }
+}
+
+#[test]
 fn fast_energy_equals_reference() {
     let (x, _) = recording(&protocol::SCHRADER, 10.0, 5_000.0, 1.0);
     for window in [3, 7] {

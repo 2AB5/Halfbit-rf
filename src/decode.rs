@@ -276,9 +276,16 @@ struct Sliced {
     /// Weakest quarter of the data over the strongest, by "right" energy. Near zero when
     /// the frame runs off the end of a signal.
     steady: f32,
+    /// Quality of the worst quarter.
+    worst: f32,
 }
 
 impl Sliced {
+    /// Is the packet all there? A turning wheel can fade a tyre sensor by 15 dB within one
+    /// packet, so uneven strength is fine as long as every part reads cleanly.
+    fn whole(&self) -> bool {
+        self.steady > 0.3 || self.worst > 0.8
+    }
     fn gap(&self) -> f32 {
         self.right - self.wrong
     }
@@ -331,20 +338,30 @@ fn slice(m: &Mixed, start: f32, len: f32, p: &Protocol, energies: &mut Vec<(f32,
         }
         bits.push(bit);
     }
-    let quarter = |q: usize| -> f32 {
+    // Per quarter of the packet: energy where the bits say there is some, and elsewhere.
+    let quarter = |q: usize| -> (f32, f32) {
         let n = p.bits / 4;
-        let sym = |i: usize| &energies[p.header.len() + i * p.zero.len()..][..p.zero.len()];
-        (q * n..(q + 1) * n)
-            .map(|i| {
-                let (chips, e) = (if bits[i] == 1 { p.one } else { p.zero }, sym(i));
-                let on = chips.iter().filter(|&&c| c == 1 || fsk).count() as f32;
-                chips.iter().zip(e).map(|(&c, e)| if c == 1 { e.0 } else { e.1 }).sum::<f32>() / on
-            })
-            .sum()
+        let (mut on, mut off, mut n_on, mut n_off) = (0f32, 0f32, 0f32, 0f32);
+        for i in q * n..(q + 1) * n {
+            let sym = &energies[p.header.len() + i * p.zero.len()..][..p.zero.len()];
+            for (&c, e) in if bits[i] == 1 { p.one } else { p.zero }.iter().zip(sym) {
+                let (r, w) = if c == 1 { (e.0, e.1) } else { (e.1, e.0) };
+                if c == 1 || fsk {
+                    on += r;
+                    n_on += 1.0;
+                }
+                if c == 0 || fsk {
+                    off += w;
+                    n_off += 1.0;
+                }
+            }
+        }
+        (on / n_on, off / n_off)
     };
     let q = [quarter(0), quarter(1), quarter(2), quarter(3)];
-    let steady = q.iter().copied().fold(f32::MAX, f32::min) / q.iter().copied().fold(1e-20, f32::max);
-    Some(Sliced { bits, right: right / n_right, wrong: wrong / n_wrong, steady })
+    let steady = q.iter().map(|q| q.0).fold(f32::MAX, f32::min) / q.iter().map(|q| q.0).fold(1e-20, f32::max);
+    let worst = q.iter().map(|q| (q.0 - q.1) / (q.0 + q.1).max(1e-20)).fold(f32::MAX, f32::min);
+    Some(Sliced { bits, right: right / n_right, wrong: wrong / n_wrong, steady, worst })
 }
 
 /// Refine frequency, start and chip length on the whole frame, then slice once.
@@ -409,7 +426,7 @@ fn demod(x: &[C32], fs: f32, t: usize, f: f32, chip: f32, p: &Protocol) -> Optio
         .filter_map(|start| Some((slice(&m, start, chip * (1.0 + stretch), p, &mut buf)?, start)))
         .max_by(|a, b| a.0.gap().total_cmp(&b.0.gap()))?;
     let data = pack(&s.bits);
-    (s.quality() >= p.min_quality && s.steady > 0.3 && (p.check)(&data)).then(|| Packet {
+    (s.quality() >= p.min_quality && s.whole() && (p.check)(&data)).then(|| Packet {
         time_s: (a as f64 + start as f64) / fs as f64,
         freq_hz: freq,
         quality: s.quality(),
