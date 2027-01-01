@@ -1,3 +1,4 @@
 target/
+recordings/
 *.cu8
 *.cs16
