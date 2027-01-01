@@ -175,7 +175,33 @@ pub static WH31E: Protocol = Protocol {
     ..WH24_FRAME
 };
 
-pub static ALL: [&Protocol; 9] = [&SCHRADER, &EG53MA4, &GM, &TX141W, &ACURITE, &WH24, &WH65B, &WH25, &WH31E];
+/// Toyota tyre sensor PMV-C210 (`tpms_toyota.c`): 72 bits of differential Manchester,
+/// kept here as 144 chips. Pressure is sent twice, and a CRC-8 ends the frame.
+pub static TOYOTA: Protocol = Protocol {
+    name: "toyota",
+    deviation_hz: Some(23_400.0),
+    chip_us: 49.7,
+    header: &[0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1],
+    bits: 144,
+    check: |b| differential(b).is_some_and(|d| d[7] ^ 0xFF == (d[4] << 1 | d[5] >> 7) && crc8(&d[..8], 0x07, 0x80) == d[8]),
+    ..WH24_FRAME
+};
+
+/// Differential Manchester: the level always changes between bits, and also in the
+/// middle of a zero.
+fn differential(b: &[u8]) -> Option<[u8; 9]> {
+    let chip = |i: usize| b[i / 8] >> (7 - i % 8) & 1;
+    let mut out = [0; 9];
+    for i in 0..72 {
+        if i > 0 && chip(2 * i - 1) == chip(2 * i) {
+            return None;
+        }
+        out[i / 8] |= u8::from(chip(2 * i) == chip(2 * i + 1)) << (7 - i % 8);
+    }
+    Some(out)
+}
+
+pub static ALL: [&Protocol; 10] = [&SCHRADER, &EG53MA4, &GM, &TX141W, &ACURITE, &WH24, &WH65B, &WH25, &WH31E, &TOYOTA];
 
 fn sum(b: &[u8]) -> u8 {
     b.iter().fold(0, |a, &x| a.wrapping_add(x))
