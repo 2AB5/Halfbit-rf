@@ -7,12 +7,14 @@ use std::{
 
 const USAGE: &str = "usage:
   halfbit analyze FILE [-s RATE] [--json]
-  halfbit live [-s RATE] [--json]
+  halfbit live [-s RATE] [-f HZ] [-g DB] [--tcp HOST:PORT] [--json]
 
 analyze reads a .cu8 or .cs16 recording.
-live reads 8-bit IQ from standard input.
+live reads 8-bit IQ from standard input, or from an rtl_tcp server with --tcp.
 
-  -s  samples per second (default 250000)";
+  -s  samples per second (default 250000)
+  -f  frequency for --tcp (default 433920000)
+  -g  gain in dB for --tcp (default: automatic)";
 
 fn usage() -> ! {
     eprintln!("{USAGE}");
@@ -43,13 +45,24 @@ fn main() {
             }
         }
         Some("live") => {
-            listen(io::stdin().lock(), fs, json);
+            let source: Box<dyn Read> = match text("--tcp") {
+                None => Box::new(io::stdin().lock()),
+                Some(address) => {
+                    let t = live::Tuning {
+                        freq_hz: number("-f").unwrap_or(433.92e6) as u32,
+                        rate: rate as u32,
+                        gain: number("-g").map(|g| (g * 10.0).round() as u32),
+                    };
+                    Box::new(live::connect(&address, &t).unwrap_or_else(|e| fail(&address, e)))
+                }
+            };
+            listen(source, fs, json);
         }
         _ => usage(),
     }
 }
 
-fn listen(mut source: impl Read, fs: f32, json: bool) {
+fn listen(mut source: Box<dyn Read>, fs: f32, json: bool) {
     let mut stream = live::Live::new(fs);
     let mut raw = vec![0u8; 1 << 16];
     let mut have = 0;

@@ -3,6 +3,11 @@ use crate::{
     iq::C32,
     pulses::{find_bursts_above, noise_power, trim},
 };
+use std::{
+    io::{self, Read, Write},
+    net::TcpStream,
+};
+
 /// Bursts closer together than this belong to one group.
 const RESET_US: f32 = 12_000.0;
 /// Longest group to wait for, in seconds.
@@ -74,6 +79,35 @@ impl Live {
     }
 }
 
+/// Settings for a dongle shared by rtl_tcp.
+pub struct Tuning {
+    pub freq_hz: u32,
+    pub rate: u32,
+    /// Tenths of a dB. `None` leaves automatic gain on.
+    pub gain: Option<u32>,
+}
+
+pub fn connect(address: &str, t: &Tuning) -> io::Result<TcpStream> {
+    let mut s = TcpStream::connect(address)?;
+    let mut header = [0u8; 12];
+    s.read_exact(&mut header)?;
+    if &header[..4] != b"RTL0" {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "not an rtl_tcp server"));
+    }
+    let mut set = |command: u8, value: u32| {
+        let mut m = [command, 0, 0, 0, 0];
+        m[1..].copy_from_slice(&value.to_be_bytes());
+        s.write_all(&m)
+    };
+    set(0x02, t.rate)?;
+    set(0x01, t.freq_hz)?;
+    set(0x03, t.gain.is_some() as u32)?;
+    if let Some(g) = t.gain {
+        set(0x04, g)?;
+    }
+    Ok(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +153,23 @@ mod tests {
         got.extend(live.finish());
         assert_eq!(got.len(), 1);
         assert!((got[0].0 - 0.5).abs() < 2e-3);
+    }
+
+    #[test]
+    fn sets_up_rtl_tcp() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap().to_string();
+        let dongle = std::thread::spawn(move || {
+            let (mut s, _) = server.accept().unwrap();
+            s.write_all(b"RTL0\0\0\0\x05\0\0\0\x1d").unwrap();
+            let mut got = [0u8; 20];
+            s.read_exact(&mut got).unwrap();
+            got
+        });
+        connect(&address, &Tuning { freq_hz: 433_920_000, rate: 250_000, gain: Some(439) }).unwrap();
+        let got = dongle.join().unwrap();
+        let commands: Vec<_> = got.chunks(5).map(|c| (c[0], u32::from_be_bytes(c[1..].try_into().unwrap()))).collect();
+        assert_eq!(commands, [(2, 250_000), (1, 433_920_000), (3, 1), (4, 439)]);
     }
 
     #[test]
