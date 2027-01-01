@@ -144,6 +144,14 @@ fn pick(mut tried: Vec<(f32, Guess, Widths)>) -> Option<(f32, Guess, Widths)> {
         }
     }
     let top = tried.get(best)?.0;
+    // Heavy smoothing stretches pulses, which can make Manchester look like PWM. The reverse
+    // does not happen: PWM keeps a constant period, and the Manchester test rules that out.
+    if tried[best].1.modulation == Modulation::Pwm {
+        if let Some(i) = (0..tried.len()).find(|&i| tried[i].1.modulation == Modulation::Manchester && tried[i].0 > top - 0.05) {
+            best = i;
+        }
+    }
+    let top = tried[best].0;
     if tried[best].1.modulation == Modulation::Manchester {
         for i in 0..tried.len() {
             let t = &tried[i];
@@ -316,6 +324,16 @@ mod tests {
         ];
         assert_eq!(pick(tried).unwrap().1.short, 73.5);
         assert!(pick(vec![]).is_none());
+    }
+
+    #[test]
+    fn manchester_wins_over_a_pwm_lookalike() {
+        let guess = |modulation, short| Guess { modulation, short, long: 0.0, fit: 1.0, error: 0.01, bits: vec![] };
+        let pwm = |rank| (rank, guess(Modulation::Pwm, 107.0), Widths::default());
+        let tried = vec![(2.08, guess(Modulation::Manchester, 73.5), Widths::default()), pwm(2.10)];
+        assert_eq!(pick(tried).unwrap().1.modulation, Modulation::Manchester);
+        let tried = vec![(1.60, guess(Modulation::Manchester, 73.5), Widths::default()), pwm(2.10)];
+        assert_eq!(pick(tried).unwrap().1.modulation, Modulation::Pwm);
     }
 
     #[test]
