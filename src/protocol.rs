@@ -101,7 +101,42 @@ const EG53MA4_FRAME: Protocol = Protocol {
 /// with pressure in steps of 2.75 kPa and temperature in Celsius plus 60.
 pub static GM: Protocol = Protocol { name: "gm", header: &header::<102>(&[0, 0, 0, 0, 0, 0], &[0, 1], &[]), ..EG53MA4_FRAME };
 
-pub static ALL: [&Protocol; 3] = [&SCHRADER, &EG53MA4, &GM];
+/// LaCrosse TX141W / TX145wsdth (`lacrosse_tx141x.c`): four long syncs, then pulse
+/// widths of one or two chips in a three-chip bit. 64 bits ending in a CRC-8.
+pub static TX141W: Protocol = Protocol {
+    name: "tx141w",
+    deviation_hz: None,
+    chip_us: 244.0,
+    header: &header::<24>(&[], &[1, 1, 1, 0, 0, 0], &[]),
+    zero: &[1, 0, 0],
+    one: &[1, 1, 0],
+    // The middle chip decides; the other two are always on and always off.
+    weights: &[-0.5, 1.0, -0.5],
+    bits: 64,
+    slip: 0,
+    alone: false,
+    min_quality: 0.5,
+    check: |b| b[0] >> 3 == 1 && matches!(b[3] & 15, 1 | 2) && crc8(&b[..8], 0x31, 0) == 0,
+};
+
+/// Acurite Tower 592TXR (`acurite.c`): four long syncs, then the TX141W's bit shape.
+/// 7 bytes, with even parity in four of them and a sum.
+pub static ACURITE: Protocol = Protocol {
+    name: "acurite",
+    deviation_hz: None,
+    chip_us: 204.5,
+    header: &header::<24>(&[], &[1, 1, 1, 0, 0, 0], &[]),
+    zero: &[1, 0, 0],
+    one: &[1, 1, 0],
+    weights: &[-0.5, 1.0, -0.5],
+    bits: 56,
+    slip: 0,
+    alone: false,
+    min_quality: 0.5,
+    check: |b| b[2] & 0x3F == 4 && b[2..6].iter().all(|x| x.count_ones() % 2 == 0) && sum(&b[..6]) == b[6],
+};
+
+pub static ALL: [&Protocol; 5] = [&SCHRADER, &EG53MA4, &GM, &TX141W, &ACURITE];
 
 fn sum(b: &[u8]) -> u8 {
     b.iter().fold(0, |a, &x| a.wrapping_add(x))

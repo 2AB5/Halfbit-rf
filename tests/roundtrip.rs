@@ -35,6 +35,16 @@ fn payload(p: &Protocol) -> Vec<u8> {
             b.push(sum(&b));
             b
         }
+        "tx141w" => {
+            let mut b = vec![0x0A, 0xBC, 0xDE, 0x01, 0x2D, 0x90, 0x33];
+            b.push(protocol::crc8(&b, 0x31, 0));
+            b
+        }
+        "acurite" => {
+            let mut b = vec![0x2F, 0x15, 0x44, 0xCA, 0x09, 0xF3];
+            b.push(sum(&b));
+            b
+        }
         _ => unreachable!(),
     }
 }

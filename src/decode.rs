@@ -356,7 +356,9 @@ fn slice(m: &Mixed, start: f32, len: f32, p: &Protocol, energies: &mut Vec<(f32,
     let led = fsk || on.len() < 2 * LEAD || on[..LEAD].iter().sum::<f32>() > 0.4 * on[LEAD..].iter().sum::<f32>();
     let mut bits = Vec::with_capacity(p.bits);
     for sym in energies[p.header.len()..].chunks_exact(p.zero.len()) {
-        let soft: f32 = sym.iter().zip(p.weights).map(|(e, w)| w * (e.0 - e.1)).sum();
+        // Amplitudes, not energies: a long pulse's middle chip is judged against half its
+        // level, and squaring would make the strong side of that line the noisy one.
+        let soft: f32 = sym.iter().zip(p.weights).map(|(e, w)| w * (e.0.sqrt() - e.1.sqrt())).sum();
         let bit = (soft > 0.0) as u8;
         for (&c, &e) in if bit == 1 { p.one } else { p.zero }.iter().zip(sym) {
             count(c, e);
