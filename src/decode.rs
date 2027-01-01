@@ -116,11 +116,22 @@ fn noise_floor(e: &[Row]) -> Row {
 }
 
 /// Try several protocols on one recording, in time order.
+///
+/// One protocol can lock on to part of another's packet and pass an 8-bit checksum by
+/// luck, so where packets overlap only the cleanest is kept.
 pub fn all(x: &[C32], fs: f32, protocols: &[&'static Protocol], cfg: &Config) -> Vec<(&'static Protocol, Packet)> {
     let mut found: Vec<_> =
         protocols.iter().flat_map(|&p| matched(x, fs, p, cfg).into_iter().map(move |q| (p, q))).collect();
-    found.sort_by(|a, b| a.1.time_s.total_cmp(&b.1.time_s));
-    found
+    found.sort_by(|a, b| b.1.quality.total_cmp(&a.1.quality));
+    let end = |p: &Protocol, q: &Packet| q.time_s + p.chips() as f64 * p.chip_us as f64 * 1e-6;
+    let mut kept: Vec<(&'static Protocol, Packet)> = Vec::new();
+    for (p, q) in found {
+        if !kept.iter().any(|(r, s)| q.time_s < end(r, s) && s.time_s < end(p, &q)) {
+            kept.push((p, q));
+        }
+    }
+    kept.sort_by(|a, b| a.1.time_s.total_cmp(&b.1.time_s));
+    kept
 }
 
 /// Length of signal searched at a time. Keeps memory flat and the noise floor local.
@@ -278,6 +289,8 @@ struct Sliced {
     steady: f32,
     /// Quality of the worst quarter.
     worst: f32,
+    /// Was the first part of the header sent, going by the part after it?
+    led: bool,
 }
 
 impl Sliced {
@@ -337,6 +350,10 @@ fn slice(m: &Mixed, start: f32, len: f32, p: &Protocol, energies: &mut Vec<(f32,
     for (&c, &e) in p.header.iter().zip(energies.iter()) {
         count(c, e);
     }
+    // Sensors that differ only in how long the header is fit each other's packets well.
+    const LEAD: usize = 8;
+    let on: Vec<f32> = p.header.iter().zip(energies.iter()).filter(|(&c, _)| c == 1).take(2 * LEAD).map(|(_, e)| e.0).collect();
+    let led = fsk || on.len() < 2 * LEAD || on[..LEAD].iter().sum::<f32>() > 0.4 * on[LEAD..].iter().sum::<f32>();
     let mut bits = Vec::with_capacity(p.bits);
     for sym in energies[p.header.len()..].chunks_exact(p.zero.len()) {
         let soft: f32 = sym.iter().zip(p.weights).map(|(e, w)| w * (e.0 - e.1)).sum();
@@ -369,7 +386,7 @@ fn slice(m: &Mixed, start: f32, len: f32, p: &Protocol, energies: &mut Vec<(f32,
     let q = [quarter(0), quarter(1), quarter(2), quarter(3)];
     let steady = q.iter().map(|q| q.0).fold(f32::MAX, f32::min) / q.iter().map(|q| q.0).fold(1e-20, f32::max);
     let worst = q.iter().map(|q| (q.0 - q.1) / (q.0 + q.1).max(1e-20)).fold(f32::MAX, f32::min);
-    Some(Sliced { bits, right: right / n_right, wrong: wrong / n_wrong, steady, worst })
+    Some(Sliced { bits, right: right / n_right, wrong: wrong / n_wrong, steady, worst, led })
 }
 
 /// Is it quiet on both sides of the packet, and no quieter than where the packet itself
@@ -471,7 +488,7 @@ fn demod(x: &[C32], fs: f32, t: usize, f: f32, chip: f32, p: &Protocol) -> Optio
     if p.alone && s.quality() < 0.98 && !alone(x, fs, a + start as usize, a + end, freq, chip, &s) {
         return None;
     }
-    ((0.12..1.6).contains(&share) && s.quality() >= p.min_quality && s.whole() && (p.check)(&data)).then(|| Packet {
+    ((0.12..1.6).contains(&share) && s.quality() >= p.min_quality && s.whole() && s.led && (p.check)(&data)).then(|| Packet {
         time_s: (a as f64 + start as f64) / fs as f64,
         freq_hz: freq,
         quality: s.quality(),

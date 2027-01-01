@@ -23,11 +23,17 @@ impl Rng {
 
 /// Made-up data that passes each protocol's own check.
 fn payload(p: &Protocol) -> Vec<u8> {
+    let sum = |b: &[u8]| b.iter().fold(0u8, |a, &x| a.wrapping_add(x));
     match p.name {
         "schrader" => {
             let body = [0x05, 0xA1, 0x23, 0x45, 0x67, 0x50, 0x4B]; // leading zero nibble
             let v = body.iter().chain([&protocol::crc8(&body, 0x07, 0)]).fold(0u64, |a, &b| a << 8 | b as u64);
             (v << 4).to_be_bytes().to_vec()
+        }
+        "eg53ma4" | "gm" => {
+            let mut b = vec![0x4C, 0x91, 0x02, 0x70, 0x2B, 0xCD, 0xEF, 0x5A, 0x44];
+            b.push(sum(&b));
+            b
         }
         _ => unreachable!(),
     }
@@ -71,6 +77,16 @@ fn every_protocol_survives_a_round_trip() {
             assert_eq!(got.len(), 1, "{} at {snr} dB", p.name);
             assert_eq!(got[0].data, data, "{} at {snr} dB", p.name);
             assert!((got[0].time_s - 0.04).abs() < 1.5e-4, "{} started at {}", p.name, got[0].time_s);
+        }
+    }
+}
+
+#[test]
+fn protocols_ignore_each_other() {
+    for sent in protocol::ALL {
+        let (x, _) = recording(sent, 20.0, 5_000.0, 1.0);
+        for p in protocol::ALL.iter().filter(|p| p.name != sent.name) {
+            assert!(decode::matched(&x, FS, p, &Default::default()).is_empty(), "{} read as {}", sent.name, p.name);
         }
     }
 }
@@ -129,6 +145,19 @@ fn a_strong_signal_is_not_read_as_another_sensor() {
 }
 
 #[test]
+fn twins_are_told_apart() {
+    // Same frame, but GM sends eight more zeros first.
+    for sent in [&protocol::EG53MA4, &protocol::GM] {
+        for snr in [30.0, 0.0] {
+            let (x, data) = recording(sent, snr, 9_000.0, 1.0);
+            let got = decode::all(&x, FS, &protocol::ALL, &Default::default());
+            let got: Vec<_> = got.iter().map(|(p, q)| (p.name, &q.data)).collect();
+            assert_eq!(got, [(sent.name, &data)], "{} at {snr} dB", sent.name);
+        }
+    }
+}
+
+#[test]
 fn part_of_a_longer_transmission_is_not_a_packet() {
     // A poor but valid Schrader packet, alone and then with the carrier keyed around it.
     let p = &protocol::SCHRADER;
@@ -147,6 +176,16 @@ fn part_of_a_longer_transmission_is_not_a_packet() {
         })
         .collect();
     assert!(decode::matched(&y, FS, p, &Default::default()).is_empty());
+}
+
+#[test]
+fn overlapping_reads_keep_the_cleanest() {
+    // The same protocol listed twice reads the same packet twice.
+    let p = &protocol::EG53MA4;
+    let (x, data) = recording(p, 15.0, 9_000.0, 1.0);
+    let got = decode::all(&x, FS, &[p, p, &protocol::SCHRADER], &Default::default());
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].1.data, data);
 }
 
 #[test]

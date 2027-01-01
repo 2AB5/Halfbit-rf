@@ -74,7 +74,38 @@ pub static SCHRADER: Protocol = Protocol {
     },
 };
 
-pub static ALL: [&Protocol; 1] = [&SCHRADER];
+/// Schrader EG53MA4 (`schraeder.c`): silence, 40 Manchester zeros, then flags (32),
+/// id (24), pressure (8), temperature (8), checksum (8).
+pub static EG53MA4: Protocol = EG53MA4_FRAME;
+
+const EG53MA4_FRAME: Protocol = Protocol {
+    name: "eg53ma4",
+    deviation_hz: None,
+    chip_us: 118.8,
+    header: &header::<86>(&[0, 0, 0, 0, 0, 0], &[0, 1], &[]),
+    zero: &[0, 1],
+    one: &[1, 0],
+    weights: &[1.0, -1.0],
+    bits: 80,
+    slip: 2,
+    alone: true,
+    min_quality: 0.7,
+    check: |b| {
+        let set = b[1] | b[2] | b[4] | b[5] | b[7] | b[8] != 0;
+        // Every recording starts 4C or 4D. An 8-bit sum alone lets shifted bits through.
+        set && b[0] & 0xFE == 0x4C && sum(&b[..9]) == b[9]
+    },
+};
+
+/// General Motors tyre sensor (`tpms_gm.c`): the EG53MA4's frame after 48 zeros, not 40,
+/// with pressure in steps of 2.75 kPa and temperature in Celsius plus 60.
+pub static GM: Protocol = Protocol { name: "gm", header: &header::<102>(&[0, 0, 0, 0, 0, 0], &[0, 1], &[]), ..EG53MA4_FRAME };
+
+pub static ALL: [&Protocol; 3] = [&SCHRADER, &EG53MA4, &GM];
+
+fn sum(b: &[u8]) -> u8 {
+    b.iter().fold(0, |a, &x| a.wrapping_add(x))
+}
 
 pub fn crc8(data: &[u8], poly: u8, init: u8) -> u8 {
     data.iter().fold(init, |c, &b| (0..8).fold(c ^ b, |c, _| if c & 0x80 != 0 { (c << 1) ^ poly } else { c << 1 }))
