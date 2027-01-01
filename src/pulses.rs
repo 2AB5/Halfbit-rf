@@ -67,7 +67,11 @@ pub fn noise_power(x: &[C32], fs: f32) -> f32 {
 
 /// Split the recording wherever the carrier is off for longer than `reset_us`.
 pub fn find_bursts(x: &[C32], fs: f32, reset_us: f32) -> Vec<Burst> {
-    let noise = noise_power(x, fs);
+    find_bursts_above(x, fs, reset_us, noise_power(x, fs))
+}
+
+/// As `find_bursts`, for a caller that knows the noise power.
+pub fn find_bursts_above(x: &[C32], fs: f32, reset_us: f32, noise: f32) -> Vec<Burst> {
     let power: Vec<f32> = x.iter().map(|c| c.power()).collect();
     let env = smooth(&power, ((fs * 20e-6) as usize).max(3) | 1);
     let reset = (reset_us * 1e-6 * fs) as usize;

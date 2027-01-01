@@ -1,7 +1,7 @@
 use crate::{
     analyze::{analyze_burst, Report},
     iq::C32,
-    pulses::{find_bursts, trim},
+    pulses::{find_bursts_above, noise_power, trim},
 };
 /// Bursts closer together than this belong to one group.
 const RESET_US: f32 = 12_000.0;
@@ -16,11 +16,14 @@ pub struct Live {
     offset: u64,
     /// Samples since the last search.
     fresh: usize,
+    /// Noise power so far. It may fall at once but only rises slowly: a transmission that
+    /// fills everything held would otherwise pass for noise.
+    noise: f32,
 }
 
 impl Live {
     pub fn new(fs: f32) -> Live {
-        Live { fs, held: Vec::new(), offset: 0, fresh: 0 }
+        Live { fs, held: Vec::new(), offset: 0, fresh: 0, noise: f32::MAX }
     }
 
     /// Returns finished bursts with their start time in seconds.
@@ -45,7 +48,8 @@ impl Live {
         let full = len as f32 > self.fs * LONGEST;
         let mut keep = len.saturating_sub(2 * quiet);
         let mut out = Vec::new();
-        for b in find_bursts(&self.held, self.fs, RESET_US) {
+        self.noise = noise_power(&self.held, self.fs).min(self.noise * 1.05);
+        for b in find_bursts_above(&self.held, self.fs, RESET_US, self.noise) {
             if b.snr_db() < 7.5 {
                 continue;
             }
@@ -88,6 +92,28 @@ mod tests {
         assert_eq!(got.len(), 1);
         let ms = (got[0].1.end - got[0].1.start) as f32 / fs * 1e3;
         assert!((ms - 450.0).abs() < 2.0, "{ms} ms");
+    }
+
+    #[test]
+    fn a_carrier_longer_than_the_search_is_not_noise() {
+        let fs = 250_000.0;
+        // 0.7 s of FSK, constant in power, after 0.5 s of quiet.
+        let mut phase = 0f32;
+        let x: Vec<C32> = (0..400_000u32)
+            .map(|n| {
+                let on = (125_000..300_000).contains(&n);
+                let bit = 0x9A3C_51E6_u32 >> (n / 125 % 32) & 1 == 1;
+                phase = (phase + if bit { 0.08 } else { -0.08 }).fract();
+                let (s, k) = (std::f32::consts::TAU * phase).sin_cos();
+                let a = if on { 0.4 } else { 0.004 };
+                C32 { re: a * k, im: a * s }
+            })
+            .collect();
+        let mut live = Live::new(fs);
+        let mut got: Vec<_> = x.chunks(16_384).flat_map(|c| live.push(c)).collect();
+        got.extend(live.finish());
+        assert_eq!(got.len(), 1);
+        assert!((got[0].0 - 0.5).abs() < 2e-3);
     }
 
     #[test]
