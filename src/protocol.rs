@@ -136,7 +136,46 @@ pub static ACURITE: Protocol = Protocol {
     check: |b| b[2] & 0x3F == 4 && b[2..6].iter().all(|x| x.count_ones() % 2 == 0) && sum(&b[..6]) == b[6],
 };
 
-pub static ALL: [&Protocol; 5] = [&SCHRADER, &EG53MA4, &GM, &TX141W, &ACURITE];
+/// Fine Offset WH24 (`fineoffset.c`): FSK, alternating preamble, sync word 2D D4,
+/// 17 bytes with a CRC-8 and a checksum.
+pub static WH24: Protocol = WH24_FRAME;
+
+const WH24_FRAME: Protocol = Protocol {
+    name: "wh24",
+    deviation_hz: Some(60_600.0),
+    chip_us: 57.7,
+    header: &header::<40>(&[], &[1, 0], &[0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 0]),
+    zero: &[0],
+    one: &[1],
+    weights: &[1.0],
+    bits: 136,
+    slip: 0,
+    alone: false,
+    min_quality: 0.7,
+    check: |b| b[0] == 0x24 && crc8(&b[..16], 0x31, 0) == 0 && sum(&b[..16]) == b[16],
+};
+
+/// Fine Offset WH65B: the same frame as the WH24, with narrower tones.
+pub static WH65B: Protocol = Protocol { name: "wh65b", deviation_hz: Some(35_000.0), ..WH24_FRAME };
+
+/// Fine Offset WH25 (`fineoffset.c`): 8 bytes with a sum and a nibble-swapped xor.
+pub static WH25: Protocol = Protocol {
+    name: "wh25",
+    bits: 64,
+    check: |b| b[0] >> 4 == 0xE && sum(&b[..6]) == b[6] && b[..6].iter().fold(0, |a, x| a ^ x).rotate_left(4) == b[7],
+    ..WH24_FRAME
+};
+
+/// Ambient Weather WH31E (`ambientweather_wh31e.c`): 7 bytes ending in CRC-8 and a sum.
+pub static WH31E: Protocol = Protocol {
+    name: "wh31e",
+    deviation_hz: Some(34_300.0),
+    bits: 56,
+    check: |b| b[0] == 0x30 && crc8(&b[..6], 0x31, 0) == 0 && sum(&b[..6]) == b[6],
+    ..WH24_FRAME
+};
+
+pub static ALL: [&Protocol; 9] = [&SCHRADER, &EG53MA4, &GM, &TX141W, &ACURITE, &WH24, &WH65B, &WH25, &WH31E];
 
 fn sum(b: &[u8]) -> u8 {
     b.iter().fold(0, |a, &x| a.wrapping_add(x))

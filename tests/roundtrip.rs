@@ -40,12 +40,28 @@ fn payload(p: &Protocol) -> Vec<u8> {
             b.push(protocol::crc8(&b, 0x31, 0));
             b
         }
+        "wh25" => {
+            let b = [0xE5, 0x02, 0x78, 0x39, 0x27, 0x1B];
+            let xor = b.iter().fold(0u8, |a, x| a ^ x).rotate_left(4);
+            [&b[..], &[sum(&b), xor]].concat()
+        }
+        "wh31e" => {
+            let mut b = vec![0x30, 0xC3, 0x82, 0x0A, 0x5E];
+            b.push(protocol::crc8(&b, 0x31, 0));
+            b.push(sum(&b));
+            b
+        }
         "acurite" => {
             let mut b = vec![0x2F, 0x15, 0x44, 0xCA, 0x09, 0xF3];
             b.push(sum(&b));
             b
         }
-        _ => unreachable!(),
+        _ => {
+            let mut b = vec![0x24, 0xA2, 0xD6, 0x62, 0x31, 0x45, 0x0F, 0x02, 0x00, 0xFA, 0x00, 0x6B, 0x03, 0x83, 0x85];
+            b.push(protocol::crc8(&b, 0x31, 0));
+            b.push(sum(&b));
+            b
+        }
     }
 }
 
