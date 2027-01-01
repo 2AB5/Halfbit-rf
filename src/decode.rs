@@ -434,7 +434,14 @@ fn demod(x: &[C32], fs: f32, t: usize, f: f32, chip: f32, p: &Protocol) -> Optio
         .filter_map(|start| Some((slice(&m, start, chip * (1.0 + stretch), p, &mut buf)?, start)))
         .max_by(|a, b| a.0.gap().total_cmp(&b.0.gap()))?;
     let data = pack(&s.bits);
-    (s.quality() >= p.min_quality && s.whole() && (p.check)(&data)).then(|| Packet {
+    // A far stronger signal on another frequency leaks into every chip and can spell out
+    // anything. Compare with all the power on the air, at a level a few spikes cannot move.
+    let end = (start + p.chips() as f32 * chip) as usize;
+    let mut power: Vec<f32> = x[a + start as usize..(a + end).min(b)].iter().map(|c| c.power()).collect();
+    let upper = power.len() * 3 / 4;
+    let all = *power.select_nth_unstable_by(upper, f32::total_cmp).1;
+    let share = s.right / (chip * chip) / all.max(1e-20);
+    ((0.12..1.6).contains(&share) && s.quality() >= p.min_quality && s.whole() && (p.check)(&data)).then(|| Packet {
         time_s: (a as f64 + start as f64) / fs as f64,
         freq_hz: freq,
         quality: s.quality(),

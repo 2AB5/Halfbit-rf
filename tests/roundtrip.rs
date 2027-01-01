@@ -109,6 +109,26 @@ fn a_fading_packet_is_read() {
 }
 
 #[test]
+fn a_strong_signal_is_not_read_as_another_sensor() {
+    // Random 294 us Manchester, like a car key, 40 dB above the noise.
+    let mut rng = Rng(5);
+    let mut bit = 0u32;
+    let x: Vec<C32> = (0..1_000_000u32)
+        .map(|n| {
+            let chip = (n as f32 / 73.5) as u32;
+            if n == 0 || chip != ((n - 1) as f32 / 73.5) as u32 {
+                bit = if chip % 2 == 0 { (rng.unit() > 0.5) as u32 } else { 1 - bit };
+            }
+            let (s, c) = (std::f32::consts::TAU * (n as f32 * 0.4776).fract()).sin_cos();
+            let (i, q) = rng.pair();
+            C32 { re: 0.5 * bit as f32 * c + 0.004 * i, im: 0.5 * bit as f32 * s + 0.004 * q }
+        })
+        .collect();
+    let got = decode::all(&x, FS, &protocol::ALL, &Default::default());
+    assert!(got.is_empty(), "{} false packets", got.len());
+}
+
+#[test]
 fn fast_energy_equals_reference() {
     let (x, _) = recording(&protocol::SCHRADER, 10.0, 5_000.0, 1.0);
     for window in [3, 7] {
