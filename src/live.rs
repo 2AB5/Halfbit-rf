@@ -26,10 +26,15 @@ impl Live {
         Live { fs, held: Vec::new(), offset: 0, fresh: 0, noise: f32::MAX }
     }
 
-    /// Returns finished bursts with their start time in seconds.
-    pub fn push(&mut self, x: &[C32]) -> Vec<(f64, Report)> {
+    /// Take samples without searching them yet.
+    pub(crate) fn hold(&mut self, x: &[C32]) {
         self.held.extend_from_slice(x);
         self.fresh += x.len();
+    }
+
+    /// Returns finished bursts with their start time in seconds.
+    pub fn push(&mut self, x: &[C32]) -> Vec<(f64, Report)> {
+        self.hold(x);
         if (self.fresh as f32) < self.fs * 0.2 {
             return Vec::new();
         }

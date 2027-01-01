@@ -2,6 +2,7 @@ use crate::{
     classify::{classify, Guess, Modulation},
     cluster::{clusters, main_clusters, Cluster},
     iq::C32,
+    live::Live,
     pulses::{self, Burst, Keying, Widths},
     tones::{self, Tones},
 };
@@ -33,18 +34,27 @@ pub struct Report {
 
 /// Analyse every packet group in a recording.
 pub fn analyze(x: &[C32], fs: f32) -> Vec<Report> {
-    let mut out = Vec::new();
-    // Long gaps stay inside a group: PPM gaps reach several ms.
-    for b in pulses::find_bursts(x, fs, 12_000.0) {
-        // Clusters of noise peaks reach about 7 dB, and look like data if you let them.
-        if b.snr_db() < 7.5 {
-            continue;
+    let mut live = Live::new(fs);
+    let mut found = Vec::new();
+    // In one pass, scattered noise spikes can join a long recording into a single burst, so
+    // take it a stretch at a time. A short one may be mostly signal, and is best seen whole.
+    if x.len() as f32 > fs * 10.0 {
+        for c in x.chunks((fs * 0.2) as usize + 1) {
+            found.extend(live.push(c));
         }
-        if let Some(b) = pulses::trim(x, &b, fs) {
-            out.extend(analyze_burst(x, &b, fs));
-        }
+    } else {
+        live.hold(x);
     }
-    out
+    found.extend(live.finish());
+    found
+        .into_iter()
+        .map(|(time, mut r)| {
+            let length = r.end - r.start;
+            r.start = (time * fs as f64).round() as usize;
+            r.end = r.start + length;
+            r
+        })
+        .collect()
 }
 
 /// Smoothing windows to try, in samples.
@@ -334,6 +344,25 @@ mod tests {
         assert_eq!(pick(tried).unwrap().1.modulation, Modulation::Manchester);
         let tried = vec![(1.60, guess(Modulation::Manchester, 73.5), Widths::default()), pwm(2.10)];
         assert_eq!(pick(tried).unwrap().1.modulation, Modulation::Pwm);
+    }
+
+    #[test]
+    fn spikes_do_not_join_a_long_recording() {
+        // A packet every 4 s, and a strong 40 us noise spike every 5 ms.
+        let packet = recording(20_000.0);
+        let x: Vec<C32> = (0..13 * FS as usize)
+            .map(|n| {
+                if n % 1_000_000 < 5_500 {
+                    return packet[n % 1_000_000];
+                }
+                let quiet = packet[n % 1000];
+                let size = 0.7 + 0.3 * (n / 1250 * 7919 % 101) as f32 / 101.0;
+                if n % 1250 < 10 { C32 { re: quiet.re + 0.3 * size, im: quiet.im } } else { quiet }
+            })
+            .collect();
+        let found = analyze(&x, FS);
+        let packets = found.iter().filter(|r| r.modulation == Modulation::Manchester && (r.short - 30.5).abs() < 1.0).count();
+        assert_eq!(packets, 4);
     }
 
     #[test]
