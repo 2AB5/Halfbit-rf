@@ -372,6 +372,32 @@ fn slice(m: &Mixed, start: f32, len: f32, p: &Protocol, energies: &mut Vec<(f32,
     Some(Sliced { bits, right: right / n_right, wrong: wrong / n_wrong, steady, worst })
 }
 
+/// Is it quiet on both sides of the packet, and no quieter than where the packet itself
+/// says the carrier is off?
+fn alone(x: &[C32], fs: f32, start: usize, end: usize, freq: f32, chip: f32, s: &Sliced) -> bool {
+    const CHIPS: usize = 10;
+    let side = (chip * (CHIPS + 1) as f32) as usize;
+    let quiet = |from: usize, to: usize| -> f32 {
+        let (m, step) = (mix(&x[from..to], fs, freq), chip as usize);
+        // Chips that are out of step with the sender look half as strong, so try two phases.
+        let level = |phase: usize| {
+            let e: Vec<f32> = (phase..m.len().saturating_sub(step))
+                .step_by(step)
+                .map(|i| ((m[i + step].0 - m[i].0).powi(2) + (m[i + step].1 - m[i].1).powi(2)) as f32)
+                // Capped, so that one noise spike cannot pass for a transmission.
+                .map(|e| e.min(s.right))
+                .collect();
+            // A recording may start or end with the packet.
+            if e.len() < 3 { 0.0 } else { e.iter().sum::<f32>() / e.len() as f32 }
+        };
+        level(0).max(level(step / 2))
+    };
+    let gap = chip as usize;
+    let before = quiet(start.saturating_sub(side + gap), start.saturating_sub(gap));
+    let after = quiet((end + gap).min(x.len()), (end + gap + side).min(x.len()));
+    before.max(after) < 0.25 * s.right && s.wrong < 0.13 * s.right + 2.0 * before.max(after)
+}
+
 /// Refine frequency, start and chip length on the whole frame, then slice once.
 /// Only the single best alignment gets a checksum test.
 fn demod(x: &[C32], fs: f32, t: usize, f: f32, chip: f32, p: &Protocol) -> Option<Packet> {
@@ -441,6 +467,10 @@ fn demod(x: &[C32], fs: f32, t: usize, f: f32, chip: f32, p: &Protocol) -> Optio
     let upper = power.len() * 3 / 4;
     let all = *power.select_nth_unstable_by(upper, f32::total_cmp).1;
     let share = s.right / (chip * chip) / all.max(1e-20);
+    // Two sensors can send back to back, and then the quality speaks for itself.
+    if p.alone && s.quality() < 0.98 && !alone(x, fs, a + start as usize, a + end, freq, chip, &s) {
+        return None;
+    }
     ((0.12..1.6).contains(&share) && s.quality() >= p.min_quality && s.whole() && (p.check)(&data)).then(|| Packet {
         time_s: (a as f64 + start as f64) / fs as f64,
         freq_hz: freq,

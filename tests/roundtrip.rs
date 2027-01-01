@@ -129,6 +129,27 @@ fn a_strong_signal_is_not_read_as_another_sensor() {
 }
 
 #[test]
+fn part_of_a_longer_transmission_is_not_a_packet() {
+    // A poor but valid Schrader packet, alone and then with the carrier keyed around it.
+    let p = &protocol::SCHRADER;
+    let (x, data) = recording(p, -1.0, 9_000.0, 1.0);
+    let got = decode::matched(&x, FS, p, &Default::default());
+    assert_eq!(got.iter().map(|g| &g.data).collect::<Vec<_>>(), [&data]);
+    let chip = p.chip_us * 1e-6 * FS;
+    let end = 10_000 + (p.chips() as f32 * chip) as usize;
+    let y: Vec<C32> = x
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            let on = (n < 10_000 || n > end) && (n as f32 / chip) as usize % 2 == 0;
+            let (i, q) = (std::f32::consts::TAU * (n as f32 * 9_000.0 / FS).fract()).sin_cos();
+            if on { C32 { re: s.re + 0.3 * q, im: s.im + 0.3 * i } } else { *s }
+        })
+        .collect();
+    assert!(decode::matched(&y, FS, p, &Default::default()).is_empty());
+}
+
+#[test]
 fn fast_energy_equals_reference() {
     let (x, _) = recording(&protocol::SCHRADER, 10.0, 5_000.0, 1.0);
     for window in [3, 7] {

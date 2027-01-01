@@ -17,6 +17,9 @@ pub struct Protocol {
     pub bits: usize,
     /// How many bits the header can be mistaken by, when it is a run of equal bits.
     pub slip: u8,
+    /// The sender is silent before and after each packet, so a match inside a longer
+    /// transmission is a mistake.
+    pub alone: bool,
     /// Set just above what noise reaches.
     pub min_quality: f32,
     pub check: fn(&[u8]) -> bool,
@@ -60,6 +63,7 @@ pub static SCHRADER: Protocol = Protocol {
     weights: &[1.0, -1.0],
     bits: 60,
     slip: 0,
+    alone: true,
     min_quality: 0.7,
     check: |b| {
         // The 60 bits sit left-aligned; the CRC covers them with a zero nibble in front.
