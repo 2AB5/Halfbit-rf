@@ -1,0 +1,82 @@
+//! Frame descriptions for the decoder. Layouts were taken from real recordings, with field
+//! meanings from the rtl_433 decoders named in each comment.
+
+pub struct Protocol {
+    pub name: &'static str,
+    /// Half the tone spacing for FSK, `None` for on-off keying.
+    pub deviation_hz: Option<f32>,
+    pub chip_us: f32,
+    /// Known chips that start every frame (1 = carrier on, or the higher tone).
+    pub header: &'static [u8],
+    /// Chips sent for each bit value.
+    pub zero: &'static [u8],
+    pub one: &'static [u8],
+    /// A bit is a one if the weighted sum of its chip energies is positive.
+    pub weights: &'static [f32],
+    /// Data bits after the header.
+    pub bits: usize,
+    /// How many bits the header can be mistaken by, when it is a run of equal bits.
+    pub slip: u8,
+    /// Set just above what noise reaches.
+    pub min_quality: f32,
+    pub check: fn(&[u8]) -> bool,
+}
+
+impl Protocol {
+    pub fn chips(&self) -> usize {
+        self.header.len() + self.bits * self.zero.len()
+    }
+}
+
+/// Repeat `unit` `n` times after `lead`, at compile time.
+const fn header<const N: usize>(lead: &[u8], unit: &[u8], tail: &[u8]) -> [u8; N] {
+    let mut out = [0u8; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = if i < lead.len() {
+            lead[i]
+        } else if i >= N - tail.len() {
+            tail[i - (N - tail.len())]
+        } else {
+            unit[(i - lead.len()) % unit.len()]
+        };
+        i += 1;
+    }
+    out
+}
+
+/// Four-chip sync pulse, then Manchester `00000 11`. Data: flags (8), id (28),
+/// pressure (8), temperature (8), CRC-8.
+///
+/// rtl_433's `schraeder.c` documents the start as nibbles `7 F`. That is its slicer
+/// reading the preamble half a bit out of step; the fields after it are the same.
+pub static SCHRADER: Protocol = Protocol {
+    name: "schrader",
+    deviation_hz: None,
+    chip_us: 122.0,
+    header: &header::<18>(&[1, 1, 1, 1], &[0, 1], &[1, 0, 1, 0]),
+    zero: &[0, 1],
+    one: &[1, 0],
+    weights: &[1.0, -1.0],
+    bits: 60,
+    slip: 0,
+    min_quality: 0.7,
+    check: |b| {
+        // The 60 bits sit left-aligned; the CRC covers them with a zero nibble in front.
+        let v = b[..8].iter().fold(0u64, |a, &x| a << 8 | x as u64) >> 4;
+        let v = v.to_be_bytes();
+        // Zeros pass any CRC that starts at zero.
+        v != [0; 8] && crc8(&v[..7], 0x07, 0) == v[7]
+    },
+};
+
+pub static ALL: [&Protocol; 1] = [&SCHRADER];
+
+pub fn crc8(data: &[u8], poly: u8, init: u8) -> u8 {
+    data.iter().fold(init, |c, &b| (0..8).fold(c ^ b, |c, _| if c & 0x80 != 0 { (c << 1) ^ poly } else { c << 1 }))
+}
+
+/// Bits to bytes, most significant first, last byte left-aligned.
+pub fn pack(bits: &[u8]) -> Vec<u8> {
+    bits.chunks(8).map(|c| c.iter().fold(0, |a, &b| a << 1 | b) << (8 - c.len())).collect()
+}

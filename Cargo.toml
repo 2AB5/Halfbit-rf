@@ -16,3 +16,7 @@ path = "src/main.rs"
 [profile.release]
 lto = true
 codegen-units = 1
+
+# The tests process minutes of signal.
+[profile.test]
+opt-level = 3

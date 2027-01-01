@@ -1,8 +1,10 @@
 pub mod analyze;
 pub mod classify;
 pub mod cluster;
+pub mod decode;
 pub mod iq;
 pub mod live;
+pub mod protocol;
 pub mod pulses;
 pub mod tones;
 pub mod unit;

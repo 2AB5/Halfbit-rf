@@ -1,0 +1,102 @@
+use halfbit::{
+    decode,
+    iq::C32,
+    protocol::{self, Protocol},
+};
+
+const FS: f32 = 250_000.0;
+
+/// Small deterministic Gaussian source (xorshift + Box-Muller).
+struct Rng(u64);
+impl Rng {
+    fn unit(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 40) as f32 + 1.0) / 16_777_217.0
+    }
+    fn pair(&mut self) -> (f32, f32) {
+        let (r, a) = ((-2.0 * self.unit().ln()).sqrt(), std::f32::consts::TAU * self.unit());
+        (r * a.cos(), r * a.sin())
+    }
+}
+
+/// Made-up data that passes each protocol's own check.
+fn payload(p: &Protocol) -> Vec<u8> {
+    match p.name {
+        "schrader" => {
+            let body = [0x05, 0xA1, 0x23, 0x45, 0x67, 0x50, 0x4B]; // leading zero nibble
+            let v = body.iter().chain([&protocol::crc8(&body, 0x07, 0)]).fold(0u64, |a, &b| a << 8 | b as u64);
+            (v << 4).to_be_bytes().to_vec()
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// One frame starting at 40 ms in noise. `stretch` scales the sender's clock.
+fn recording(p: &Protocol, snr_db: f32, freq: f32, stretch: f32) -> (Vec<C32>, Vec<u8>) {
+    let data = payload(p);
+    let mut chips = p.header.to_vec();
+    for i in 0..p.bits {
+        chips.extend(if data[i / 8] >> (7 - i % 8) & 1 == 1 { p.one } else { p.zero });
+    }
+    let sigma = (10f32.powf(-snr_db / 10.0) / 2.0).sqrt();
+    let chip = p.chip_us * 1e-6 * FS * stretch;
+    let mut rng = Rng(0x9E3779B97F4A7C15);
+    let mut phase = 0f32;
+    let x = (0..35_000)
+        .map(|n| {
+            let c = (n as f32 - 10_000.0) / chip;
+            let level = if c >= 0.0 { chips.get(c as usize).copied() } else { None };
+            let (on, f) = match (level, p.deviation_hz) {
+                (None, _) => (0.0, freq),
+                (Some(v), None) => (v as f32, freq),
+                (Some(v), Some(d)) => (1.0, freq + if v == 1 { d } else { -d }),
+            };
+            phase = (phase + f / FS).fract();
+            let a = std::f32::consts::TAU * phase;
+            let (i, q) = rng.pair();
+            C32 { re: 0.3 * (on * a.cos() + sigma * i), im: 0.3 * (on * a.sin() + sigma * q) }
+        })
+        .collect();
+    (x, data)
+}
+
+#[test]
+fn every_protocol_survives_a_round_trip() {
+    for p in protocol::ALL {
+        for (snr, freq, stretch) in [(20.0, 11_000.0, 1.0), (4.0, -17_300.0, 1.006)] {
+            let (x, data) = recording(p, snr, freq, stretch);
+            let got = decode::matched(&x, FS, p, &Default::default());
+            assert_eq!(got.len(), 1, "{} at {snr} dB", p.name);
+            assert_eq!(got[0].data, data, "{} at {snr} dB", p.name);
+            assert!((got[0].time_s - 0.04).abs() < 1.5e-4, "{} started at {}", p.name, got[0].time_s);
+        }
+    }
+}
+
+#[test]
+fn fast_energy_equals_reference() {
+    let (x, _) = recording(&protocol::SCHRADER, 10.0, 5_000.0, 1.0);
+    for window in [3, 7] {
+        let (a, b) = (decode::energy_reference(&x, window), decode::energy_fast(&x, window));
+        assert_eq!(a.len(), b.len());
+        let peak = a.iter().flatten().copied().fold(0.0, f32::max);
+        for (p, q) in a.iter().flatten().zip(b.iter().flatten()) {
+            assert!((p - q).abs() < 1e-4 * peak);
+        }
+    }
+}
+
+#[test]
+fn damaged_and_empty_input() {
+    for p in protocol::ALL {
+        let mut data = payload(p);
+        assert!((p.check)(&data));
+        data[4] ^= 0x10;
+        assert!(!(p.check)(&data), "{}", p.name);
+        let (x, _) = recording(p, 20.0, 0.0, 1.0);
+        assert!(decode::matched(&x[..10_900], FS, p, &Default::default()).is_empty());
+        assert!(decode::matched(&[], FS, p, &Default::default()).is_empty());
+    }
+}

@@ -1,4 +1,4 @@
-use halfbit::{analyze, analyze::Report, classify::Modulation, cluster::Cluster, iq, live, pulses::Keying};
+use halfbit::{analyze, analyze::Report, classify::Modulation, cluster::Cluster, decode, iq, live, protocol, pulses::Keying};
 use std::{
     io::{self, Read},
     path::Path,
@@ -7,17 +7,21 @@ use std::{
 
 const USAGE: &str = "usage:
   halfbit analyze FILE [-s RATE] [--json]
+  halfbit decode FILE [-p SENSOR]
   halfbit live [-s RATE] [-f HZ] [-g DB] [--tcp HOST:PORT] [--json]
 
 analyze reads a .cu8 or .cs16 recording.
+decode finds packets in a 250000 samples per second recording.
 live reads 8-bit IQ from standard input, or from an rtl_tcp server with --tcp.
 
   -s  samples per second (default 250000)
+  -p  one type of sensor (default: all)
   -f  frequency for --tcp (default 433920000)
   -g  gain in dB for --tcp (default: automatic)";
 
 fn usage() -> ! {
-    eprintln!("{USAGE}");
+    let sensors: Vec<_> = protocol::ALL.iter().map(|p| p.name).collect();
+    eprintln!("{USAGE}\n\nsensors: {}", sensors.join(", "));
     exit(2)
 }
 
@@ -42,6 +46,26 @@ fn main() {
             let x = iq::load(Path::new(file)).unwrap_or_else(|e| fail(file, e));
             for r in analyze::analyze(&x, fs) {
                 show(&r, r.start as f64 / rate, fs, json);
+            }
+        }
+        Some("decode") => {
+            let file = args.get(1).unwrap_or_else(|| usage());
+            if fs != 250_000.0 {
+                eprintln!("decode only works at 250000 samples per second");
+                exit(2)
+            }
+            let wanted = text("-p");
+            let chosen: Vec<_> = protocol::ALL.into_iter().filter(|p| wanted.as_ref().is_none_or(|w| w == p.name)).collect();
+            if chosen.is_empty() {
+                usage()
+            }
+            let x = iq::load(Path::new(file)).unwrap_or_else(|e| fail(file, e));
+            for (p, q) in decode::all(&x, fs, &chosen, &Default::default()) {
+                let hex: String = q.data.iter().map(|b| format!("{b:02x}")).collect();
+                println!(
+                    "{{\"time\":{:.6},\"protocol\":\"{}\",\"freq_offset_hz\":{:.0},\"quality\":{:.3},\"data\":\"{hex}\"}}",
+                    q.time_s, p.name, q.freq_hz, q.quality
+                );
             }
         }
         Some("live") => {
