@@ -1,73 +1,116 @@
-use halfbit::{analyze, classify::Modulation, cluster::Cluster, iq, pulses::Keying};
-use std::{path::Path, process::exit};
+use halfbit::{analyze, analyze::Report, classify::Modulation, cluster::Cluster, iq, live, pulses::Keying};
+use std::{
+    io::{self, Read},
+    path::Path,
+    process::exit,
+};
 
-const USAGE: &str = "usage: halfbit analyze FILE [-s RATE] [--json]
-FILE is .cu8 or .cs16. RATE is in samples per second and defaults to 250000.";
+const USAGE: &str = "usage:
+  halfbit analyze FILE [-s RATE] [--json]
+  halfbit live [-s RATE] [--json]
+
+analyze reads a .cu8 or .cs16 recording.
+live reads 8-bit IQ from standard input.
+
+  -s  samples per second (default 250000)";
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
+    exit(2)
+}
+
+fn fail(what: &str, e: io::Error) -> ! {
+    eprintln!("{what}: {e}");
+    exit(1)
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [cmd, file, rest @ ..] = &args[..] else {
-        eprintln!("{USAGE}");
-        exit(2)
-    };
-    if cmd != "analyze" {
-        eprintln!("{USAGE}");
-        exit(2)
+    let text = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).cloned().unwrap_or_else(|| usage()));
+    let number = |name: &str| text(name).map(|v| v.parse::<f64>().ok().filter(|&v| v >= 0.0).unwrap_or_else(|| usage()));
+    let json = args.iter().any(|a| a == "--json");
+    let rate = number("-s").unwrap_or(250_000.0);
+    if rate < 1000.0 {
+        usage()
     }
-    let fs = match rest.iter().position(|a| a == "-s") {
-        None => 250_000.0,
-        Some(i) => rest.get(i + 1).and_then(|v| v.parse().ok()).filter(|&v| v > 0.0).unwrap_or_else(|| {
-            eprintln!("-s needs a sample rate");
-            exit(2)
-        }),
-    };
-    let x = iq::load(Path::new(file)).unwrap_or_else(|e| {
-        eprintln!("{file}: {e}");
-        exit(1)
-    });
-    report(&x, fs, rest.iter().any(|a| a == "--json"));
+    let fs = rate as f32;
+    match args.first().map(String::as_str) {
+        Some("analyze") => {
+            let file = args.get(1).unwrap_or_else(|| usage());
+            let x = iq::load(Path::new(file)).unwrap_or_else(|e| fail(file, e));
+            for r in analyze::analyze(&x, fs) {
+                show(&r, r.start as f64 / rate, fs, json);
+            }
+        }
+        Some("live") => {
+            listen(io::stdin().lock(), fs, json);
+        }
+        _ => usage(),
+    }
 }
 
-fn report(x: &[iq::C32], fs: f32, json: bool) {
-    let us = 1e6 / fs;
-    for r in analyze::analyze(x, fs) {
-        let (short, long, reset) = (r.short * us, r.long * us, r.reset * us * 1.5 + r.short * us * 3.0);
-        let keying = if r.keying == Keying::Fsk { "FSK" } else { "OOK" };
-        let (code, long_out) = match r.modulation {
-            Modulation::Manchester => ("MC_ZEROBIT", 0.0),
-            Modulation::Pwm => ("PWM", long),
-            Modulation::Ppm => ("PPM", long),
-            Modulation::Nrz | Modulation::Rz => ("PCM", long),
-            Modulation::Unknown => ("", 0.0),
-        };
-        if json {
-            println!(
-                "{{\"start\":{:.6},\"end\":{:.6},\"keying\":\"{keying}\",\"modulation\":\"{:?}\",\"code\":\"{code}\",\"short_us\":{short:.1},\"long_us\":{long:.1},\"fit\":{:.3},\"carrier_hz\":{:.0},\"deviation_hz\":{:.0}}}",
-                r.start as f32 / fs, r.end as f32 / fs, r.modulation, r.fit, r.carrier_hz, r.deviation_hz
-            );
-            continue;
+fn listen(mut source: impl Read, fs: f32, json: bool) {
+    let mut stream = live::Live::new(fs);
+    let mut raw = vec![0u8; 1 << 16];
+    let mut have = 0;
+    loop {
+        match source.read(&mut raw[have..]) {
+            Ok(0) => break,
+            Ok(n) => have += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => fail("input", e),
         }
-        if r.modulation == Modulation::Unknown && r.pulses.iter().map(|c| c.count).sum::<usize>() < 6 {
-            continue;
+        // Reads can end halfway through a sample.
+        let whole = have & !1;
+        for (t, r) in stream.push(&iq::from_cu8(&raw[..whole])) {
+            show(&r, t, fs, json);
         }
-        println!("{keying} burst at {:.4} s, {:.2} ms long", r.start as f32 / fs, (r.end - r.start) as f32 * us / 1e3);
-        if r.keying == Keying::Fsk {
-            println!("  centre {:+.1} kHz, deviation {:.1} kHz", r.carrier_hz / 1e3, r.deviation_hz / 1e3);
-        } else {
-            println!("  carrier {:+.2} kHz", r.carrier_hz / 1e3);
-        }
-        let show = |c: &[Cluster]| c.iter().map(|c| format!("{:.0} us x{}", c.mean * us, c.count)).collect::<Vec<_>>().join(", ");
-        println!("  pulses: {}\n  gaps:   {}", show(&r.pulses), show(&r.gaps));
-        if r.modulation == Modulation::Unknown {
-            println!("  modulation: not recognised");
-            continue;
-        }
-        println!("  modulation: {:?}, short {short:.1} us, long {long:.1} us, fit {:.0}%", r.modulation, r.fit * 100.0);
-        if let Some(s) = r.sync_units {
-            println!("  sync pulse: {s} x short");
-        }
-        let hex: String = r.bits.chunks(4).map(|c| format!("{:x}", c.iter().fold(0, |a, b| a << 1 | b) << (4 - c.len()))).collect();
-        println!("  first packet: {{{}}}{hex}", r.bits.len());
-        println!("  rtl_433 -X 'n=name,m={keying}_{code},s={short:.0},l={long_out:.0},r={reset:.0}'");
+        raw.copy_within(whole..have, 0);
+        have -= whole;
     }
+    for (t, r) in stream.finish() {
+        show(&r, t, fs, json);
+    }
+}
+
+fn show(r: &Report, time: f64, fs: f32, json: bool) {
+    let us = 1e6 / fs;
+    let (short, long, reset) = (r.short * us, r.long * us, r.reset * us * 1.5 + r.short * us * 3.0);
+    let keying = if r.keying == Keying::Fsk { "FSK" } else { "OOK" };
+    let (code, long_out) = match r.modulation {
+        Modulation::Manchester => ("MC_ZEROBIT", 0.0),
+        Modulation::Pwm => ("PWM", long),
+        Modulation::Ppm => ("PPM", long),
+        Modulation::Nrz | Modulation::Rz => ("PCM", long),
+        Modulation::Unknown => ("", 0.0),
+    };
+    if json {
+        println!(
+            "{{\"start\":{:.6},\"end\":{:.6},\"keying\":\"{keying}\",\"modulation\":\"{:?}\",\"code\":\"{code}\",\"short_us\":{short:.1},\"long_us\":{long:.1},\"fit\":{:.3},\"carrier_hz\":{:.0},\"deviation_hz\":{:.0}}}",
+            time, time + (r.end - r.start) as f64 / fs as f64, r.modulation, r.fit, r.carrier_hz, r.deviation_hz
+        );
+        return;
+    }
+    if r.modulation == Modulation::Unknown && r.pulses.iter().map(|c| c.count).sum::<usize>() < 6 {
+        return;
+    }
+    println!("{keying} burst at {:.4} s, {:.2} ms long", time, (r.end - r.start) as f32 * us / 1e3);
+    if r.keying == Keying::Fsk {
+        println!("  centre {:+.1} kHz, deviation {:.1} kHz", r.carrier_hz / 1e3, r.deviation_hz / 1e3);
+    } else {
+        println!("  carrier {:+.2} kHz", r.carrier_hz / 1e3);
+    }
+    let widths = |c: &[Cluster]| c.iter().map(|c| format!("{:.0} us x{}", c.mean * us, c.count)).collect::<Vec<_>>().join(", ");
+    println!("  pulses: {}\n  gaps:   {}", widths(&r.pulses), widths(&r.gaps));
+    if r.modulation == Modulation::Unknown {
+        println!("  modulation: not recognised");
+        return;
+    }
+    println!("  modulation: {:?}, short {short:.1} us, long {long:.1} us, fit {:.0}%", r.modulation, r.fit * 100.0);
+    if let Some(s) = r.sync_units {
+        println!("  sync pulse: {s} x short");
+    }
+    let hex: String = r.bits.chunks(4).map(|c| format!("{:x}", c.iter().fold(0, |a, b| a << 1 | b) << (4 - c.len()))).collect();
+    println!("  first packet: {{{}}}{hex}", r.bits.len());
+    println!("  rtl_433 -X 'n=name,m={keying}_{code},s={short:.0},l={long_out:.0},r={reset:.0}'");
 }

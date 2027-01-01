@@ -1,0 +1,126 @@
+use crate::{
+    analyze::{analyze_burst, Report},
+    iq::C32,
+    pulses::{find_bursts, trim},
+};
+/// Bursts closer together than this belong to one group.
+const RESET_US: f32 = 12_000.0;
+/// Longest group to wait for, in seconds.
+const LONGEST: f32 = 3.0;
+
+/// Analyses samples as they arrive, reporting each burst once it is over.
+pub struct Live {
+    fs: f32,
+    held: Vec<C32>,
+    /// Stream position of `held[0]`.
+    offset: u64,
+    /// Samples since the last search.
+    fresh: usize,
+}
+
+impl Live {
+    pub fn new(fs: f32) -> Live {
+        Live { fs, held: Vec::new(), offset: 0, fresh: 0 }
+    }
+
+    /// Returns finished bursts with their start time in seconds.
+    pub fn push(&mut self, x: &[C32]) -> Vec<(f64, Report)> {
+        self.held.extend_from_slice(x);
+        self.fresh += x.len();
+        if (self.fresh as f32) < self.fs * 0.2 {
+            return Vec::new();
+        }
+        self.search(false)
+    }
+
+    /// Report whatever is left when the stream ends.
+    pub fn finish(&mut self) -> Vec<(f64, Report)> {
+        self.search(true)
+    }
+
+    fn search(&mut self, last: bool) -> Vec<(f64, Report)> {
+        self.fresh = 0;
+        let quiet = (self.fs * RESET_US * 1e-6) as usize;
+        let len = self.held.len();
+        let full = len as f32 > self.fs * LONGEST;
+        let mut keep = len.saturating_sub(2 * quiet);
+        let mut out = Vec::new();
+        for b in find_bursts(&self.held, self.fs, RESET_US) {
+            if b.snr_db() < 7.5 {
+                continue;
+            }
+            let Some(b) = trim(&self.held, &b, self.fs) else { continue };
+            if b.end + quiet > len && !last && !full {
+                keep = keep.min(b.start.saturating_sub(quiet));
+                break;
+            }
+            keep = keep.max(b.end);
+            if let Some(r) = analyze_burst(&self.held, &b, self.fs) {
+                out.push(((self.offset + r.start as u64) as f64 / self.fs as f64, r));
+            }
+        }
+        self.held.drain(..keep);
+        self.offset += keep as u64;
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{analyze::analyze, classify::Modulation};
+
+    #[test]
+    fn a_loud_start_does_not_split_a_burst() {
+        let fs = 250_000.0;
+        let x: Vec<C32> = (0..150_000)
+            .map(|n| {
+                let c = (n as f32 / fs - 0.05) / 300e-6;
+                let on = (0.0..1500.0).contains(&c) && (c as u32 / 2 * 7 % 5 < 2) == (c as u32 % 2 == 0);
+                let a = if !on { 0.004 } else if c < 100.0 { 1.0 } else { 0.42 };
+                let (s, k) = (0.7 * n as f32).sin_cos();
+                C32 { re: a * k, im: a * s }
+            })
+            .collect();
+        let mut live = Live::new(fs);
+        let mut got: Vec<_> = x.chunks(5000).flat_map(|c| live.push(c)).collect();
+        got.extend(live.finish());
+        assert_eq!(got.len(), 1);
+        let ms = (got[0].1.end - got[0].1.start) as f32 / fs * 1e3;
+        assert!((ms - 450.0).abs() < 2.0, "{ms} ms");
+    }
+
+    #[test]
+    fn matches_whole_file_analysis_for_any_chunk_size() {
+        let fs = 250_000.0;
+        let mut seed = 5u32;
+        let mut x = Vec::new();
+        for n in 0..500_000u32 {
+            let t = n as f32 / fs - 0.31;
+            // A 17 ms Manchester frame every half second.
+            let c = t.rem_euclid(0.5) / 122e-6;
+            let on = t > 0.0 && c < 138.0 && {
+                let bit = 0x9A3C_51E6_u32 >> (c as u32 / 2 % 32) & 1 == 1;
+                (c < 4.0) || (bit == (c as u32 % 2 == 0))
+            };
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = 0.04 * ((seed >> 8) as f32 / 16_777_216.0 - 0.5);
+            let (s, k) = (std::f32::consts::TAU * (0.12 * n as f32).fract()).sin_cos();
+            let a = if on { 0.4 } else { 0.0 };
+            x.push(C32 { re: a * k + noise, im: a * s - noise });
+        }
+        let whole = analyze(&x, fs);
+        assert_eq!(whole.len(), 4);
+        for size in [1000, 16_384, 77_777] {
+            let mut live = Live::new(fs);
+            let mut got: Vec<_> = x.chunks(size).flat_map(|c| live.push(c)).collect();
+            got.extend(live.finish());
+            assert_eq!(got.len(), whole.len(), "chunks of {size}");
+            for ((t, g), w) in got.iter().zip(&whole) {
+                assert_eq!(g.modulation, Modulation::Manchester);
+                assert!((t - w.start as f64 / fs as f64).abs() < 1e-4);
+                assert!((g.short - w.short).abs() < 0.2);
+            }
+        }
+    }
+}
