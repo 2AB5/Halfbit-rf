@@ -8,13 +8,14 @@ use std::{
 const USAGE: &str = "usage:
   halfbit analyze FILE [-s RATE] [--json]
   halfbit decode FILE [-p SENSOR]
-  halfbit live [-s RATE] [-f HZ] [-g DB] [--tcp HOST:PORT] [--json]
+  halfbit live [-s RATE] [-i FORMAT] [-f HZ] [-g DB] [--tcp HOST:PORT] [--json]
 
-analyze reads a .cu8 or .cs16 recording.
+analyze reads a .cu8, .cs8, .cs16 or .cf32 recording.
 decode finds packets in a 250000 samples per second recording.
-live reads 8-bit IQ from standard input, or from an rtl_tcp server with --tcp.
+live reads samples from standard input, or from an rtl_tcp server with --tcp.
 
   -s  samples per second (default 250000)
+  -i  format on standard input: cu8, cs8, cs16 or cf32 (default cu8)
   -p  one type of sensor (default: all)
   -f  frequency for --tcp (default 433920000)
   -g  gain in dB for --tcp (default: automatic)";
@@ -65,6 +66,7 @@ fn main() {
             }
         }
         Some("live") => {
+            let named = text("-i").map(|n| iq::Format::named(&n).unwrap_or_else(|| usage()));
             let source: Box<dyn Read> = match text("--tcp") {
                 None => Box::new(io::stdin().lock()),
                 Some(address) => {
@@ -76,13 +78,13 @@ fn main() {
                     Box::new(live::connect(&address, &t).unwrap_or_else(|e| fail(&address, e)))
                 }
             };
-            listen(source, fs, json);
+            listen(source, fs, named.unwrap_or(iq::Format::Cu8), json);
         }
         _ => usage(),
     }
 }
 
-fn listen(mut source: Box<dyn Read>, fs: f32, json: bool) {
+fn listen(mut source: Box<dyn Read>, fs: f32, format: iq::Format, json: bool) {
     let mut stream = live::Live::new(fs);
     let mut raw = vec![0u8; 1 << 16];
     let mut have = 0;
@@ -94,8 +96,8 @@ fn listen(mut source: Box<dyn Read>, fs: f32, json: bool) {
             Err(e) => fail("input", e),
         }
         // Reads can end halfway through a sample.
-        let whole = have & !1;
-        for (t, r) in stream.push(&iq::from_cu8(&raw[..whole])) {
+        let whole = have - have % format.size();
+        for (t, r) in stream.push(&format.read(&raw[..whole])) {
             show(&r, t, fs, json);
         }
         raw.copy_within(whole..have, 0);
