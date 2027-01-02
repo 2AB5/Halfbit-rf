@@ -1,0 +1,67 @@
+name: release
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, targets: x86_64-pc-windows-msvc }
+          - { name: linux-x64, os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
+          - { name: macos, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      NAME: halfbit-${{ matrix.name }}
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustup update stable --no-self-update
+          rustup target add $TARGETS
+      - run: cargo test --target "${TARGETS%% *}"
+      - run: for t in $TARGETS; do cargo build --release --locked --target "$t"; done
+      - name: pack
+        run: |
+          mkdir "$NAME"
+          cp README.md LICENSE "$NAME"
+          case "$RUNNER_OS" in
+            Windows)
+              cp "target/$TARGETS/release/halfbit.exe" "$NAME"
+              7z a "$NAME.zip" "$NAME" ;;
+            macOS)
+              lipo -create -output "$NAME/halfbit" target/*-apple-darwin/release/halfbit
+              tar czf "$NAME.tar.gz" "$NAME" ;;
+            *)
+              cp "target/$TARGETS/release/halfbit" "$NAME"
+              tar czf "$NAME.tar.gz" "$NAME" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: halfbit-*.*
+          if-no-files-found: error
+  attach:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: sha256sum halfbit-* > SHA256SUMS
+      - run: gh release upload "$TAG" halfbit-* SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}

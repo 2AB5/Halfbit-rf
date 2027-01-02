@@ -41,6 +41,9 @@ sensor. [bench](bench/README.md) has the charts, the sources and the scripts to 
 
 ## Use
 
+[Releases](https://github.com/2AB5/Halfbit-rf/releases) have programs for Windows, macOS and Linux,
+including 64-bit Raspberry Pi OS. To build it yourself, install [Rust](https://rustup.rs) and run:
+
     cargo build --release
 
     target/release/halfbit analyze recording.cu8     modulation and timing of each burst
