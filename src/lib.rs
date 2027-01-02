@@ -10,3 +10,5 @@ pub mod pulses;
 pub mod resample;
 pub mod tones;
 pub mod unit;
+#[cfg(target_arch = "wasm32")]
+mod web;

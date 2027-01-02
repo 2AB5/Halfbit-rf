@@ -4,6 +4,8 @@ use crate::{iq::C32, protocol::*};
 pub struct Packet {
     pub time_s: f64,
     pub freq_hz: f32,
+    /// Length of one chip as sent, in samples.
+    pub chip: f32,
     /// 0 to 1: how cleanly "on" chips stand out from "off" chips.
     pub quality: f32,
     /// Data bits after the known header, packed into bytes, last byte left-aligned.
@@ -744,6 +746,7 @@ fn demod(x: &[C32], fs: f32, t: usize, f: f32, chip: f32, p: &Protocol) -> Optio
     ((0.12..1.6).contains(&share) && s.quality() >= p.min_quality && s.whole() && s.led && (p.check)(&data)).then(|| Packet {
         time_s: (a as f64 + start as f64) / fs as f64,
         freq_hz: freq,
+        chip: chip * (1.0 + stretch),
         quality: s.quality(),
         data,
     })
