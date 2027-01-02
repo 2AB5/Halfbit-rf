@@ -13,7 +13,7 @@ rec=recordings/${name}_$(python3 -c "print('%g' % ($FREQ / 1e6))")M_250k.cu8
 [ ! -e "$rec" ] || die "$rec already exists. Pick another name"
 echo "Recording $seconds s at $gain dB. Bursts show below as they are heard."
 rtl_sdr -f $FREQ -s $RATE -g "$gain" -n $((seconds * RATE)) - 2>recordings/rtl_sdr.log |
-    tee "$rec" | $halfbit live -s $RATE | grep --line-buffered -E 'burst at|modulation'
+    tee "$rec" | $halfbit live -s $RATE | grep --line-buffered -E 'burst at|modulation| at [0-9.]+ s: '
 bytes=$(stat -c %s "$rec")
 [ "$bytes" -gt 0 ] || { rm "$rec"; cat recordings/rtl_sdr.log; die "nothing recorded"; }
 got=$((bytes / 2 / RATE))
