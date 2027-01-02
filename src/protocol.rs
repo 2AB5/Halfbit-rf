@@ -194,7 +194,7 @@ pub static TOYOTA: Protocol = Protocol {
 
 /// Differential Manchester: the level always changes between bits, and also in the
 /// middle of a zero.
-fn differential(b: &[u8]) -> Option<[u8; 9]> {
+pub fn differential(b: &[u8]) -> Option<[u8; 9]> {
     let chip = |i: usize| b[i / 8] >> (7 - i % 8) & 1;
     let mut out = [0; 9];
     for i in 0..72 {

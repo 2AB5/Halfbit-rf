@@ -2,6 +2,7 @@ pub mod analyze;
 pub mod classify;
 pub mod cluster;
 pub mod decode;
+pub mod fields;
 pub mod iq;
 pub mod live;
 pub mod protocol;

@@ -1,4 +1,4 @@
-use halfbit::{analyze, analyze::Report, classify::Modulation, cluster::Cluster, decode, iq, live, protocol, pulses::Keying};
+use halfbit::{analyze, analyze::Report, classify::Modulation, cluster::Cluster, decode, fields, iq, live, protocol, pulses::Keying};
 use std::{
     io::{self, Read},
     path::Path,
@@ -61,11 +61,7 @@ fn main() {
             }
             let x = iq::load(Path::new(file)).unwrap_or_else(|e| fail(file, e));
             for (p, q) in decode::all(&x, fs, &chosen, &Default::default()) {
-                let hex: String = q.data.iter().map(|b| format!("{b:02x}")).collect();
-                println!(
-                    "{{\"time\":{:.6},\"protocol\":\"{}\",\"freq_offset_hz\":{:.0},\"quality\":{:.3},\"data\":\"{hex}\"}}",
-                    q.time_s, p.name, q.freq_hz, q.quality
-                );
+                packet_json(p, &q);
             }
         }
         Some("live") => {
@@ -108,6 +104,15 @@ fn listen(mut source: Box<dyn Read>, fs: f32, json: bool) {
     for (t, r) in stream.finish() {
         show(&r, t, fs, json);
     }
+}
+
+fn packet_json(p: &protocol::Protocol, q: &decode::Packet) {
+    let hex: String = q.data.iter().map(|b| format!("{b:02x}")).collect();
+    let values: String = fields::fields(p, &q.data).iter().map(|f| format!(",\"{}\":\"{}\"", f.name.to_lowercase().replace(' ', "_"), f.text)).collect();
+    println!(
+        "{{\"time\":{:.6},\"protocol\":\"{}\",\"freq_offset_hz\":{:.0},\"quality\":{:.3},\"data\":\"{hex}\"{values}}}",
+        q.time_s, p.name, q.freq_hz, q.quality
+    );
 }
 
 fn show(r: &Report, time: f64, fs: f32, json: bool) {
