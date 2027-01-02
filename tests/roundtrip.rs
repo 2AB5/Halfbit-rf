@@ -226,7 +226,7 @@ fn overlapping_reads_keep_the_cleanest() {
 fn fast_energy_equals_reference() {
     let (x, _) = recording(&protocol::SCHRADER, 10.0, 5_000.0, 1.0);
     for window in [3, 7] {
-        let (a, b) = (decode::energy_reference(&x, window), decode::energy_fast(&x, window));
+        let (a, b) = (decode::energy_reference(&x, window), decode::energy_fast(&x, &[window]).remove(0));
         assert_eq!(a.len(), b.len());
         let peak = a.iter().flatten().copied().fold(0.0, f32::max);
         for (p, q) in a.iter().flatten().zip(b.iter().flatten()) {

@@ -17,6 +17,8 @@ pub struct Protocol {
     pub bits: usize,
     /// How many bits the header can be mistaken by, when it is a run of equal bits.
     pub slip: u8,
+    /// Bits that every packet starts with, after the header. Only for headers without `slip`.
+    pub known: &'static [u8],
     /// The sender is silent before and after each packet, so a match inside a longer
     /// transmission is a mistake.
     pub alone: bool,
@@ -62,6 +64,7 @@ pub static SCHRADER: Protocol = Protocol {
     one: &[1, 0],
     weights: &[1.0, -1.0],
     bits: 60,
+    known: &[],
     slip: 0,
     alone: true,
     min_quality: 0.7,
@@ -87,6 +90,7 @@ const EG53MA4_FRAME: Protocol = Protocol {
     one: &[1, 0],
     weights: &[1.0, -1.0],
     bits: 80,
+    known: &[],
     slip: 2,
     alone: true,
     min_quality: 0.7,
@@ -113,6 +117,7 @@ pub static TX141W: Protocol = Protocol {
     // The middle chip decides; the other two are always on and always off.
     weights: &[-0.5, 1.0, -0.5],
     bits: 64,
+    known: &[],
     slip: 0,
     alone: false,
     min_quality: 0.5,
@@ -130,6 +135,7 @@ pub static ACURITE: Protocol = Protocol {
     one: &[1, 1, 0],
     weights: &[-0.5, 1.0, -0.5],
     bits: 56,
+    known: &[],
     slip: 0,
     alone: false,
     min_quality: 0.5,
@@ -149,6 +155,7 @@ const WH24_FRAME: Protocol = Protocol {
     one: &[1],
     weights: &[1.0],
     bits: 136,
+    known: &[0, 0, 1, 0, 0, 1, 0, 0],
     slip: 0,
     alone: false,
     min_quality: 0.7,
@@ -162,6 +169,7 @@ pub static WH65B: Protocol = Protocol { name: "wh65b", deviation_hz: Some(35_000
 pub static WH25: Protocol = Protocol {
     name: "wh25",
     bits: 64,
+    known: &[1, 1, 1, 0],
     check: |b| {
         // Humidity in percent, and pressure in tenths of a hPa, or all ones without a barometer.
         let air = u16::from_be_bytes([b[4], b[5]]);
@@ -176,6 +184,7 @@ pub static WH31E: Protocol = Protocol {
     name: "wh31e",
     deviation_hz: Some(34_300.0),
     bits: 56,
+    known: &[0, 0, 1, 1, 0, 0, 0, 0],
     check: |b| b[0] == 0x30 && crc8(&b[..6], 0x31, 0) == 0 && sum(&b[..6]) == b[6],
     ..WH24_FRAME
 };
@@ -188,6 +197,7 @@ pub static TOYOTA: Protocol = Protocol {
     chip_us: 49.7,
     header: &[0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1],
     bits: 144,
+    known: &[],
     check: |b| differential(b).is_some_and(|d| d[7] ^ 0xFF == (d[4] << 1 | d[5] >> 7) && crc8(&d[..8], 0x07, 0x80) == d[8]),
     ..WH24_FRAME
 };
