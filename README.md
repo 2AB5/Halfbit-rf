@@ -3,6 +3,8 @@
 Reads 433 MHz sensors that are too weak for a threshold, and works out the modulation of signals
 it does not know. Written in Rust, for RTL-SDR recordings and live use.
 
+Try it on a recording in your browser: [Halfbit viewer](https://2ab5.github.io/Halfbit-rf/).
+
 ![The same tyre sensor received in the car and about 15 m away](docs/near-and-far.png)
 
 ## Why
@@ -49,6 +51,7 @@ sensor. [bench](bench/README.md) has the charts, the sources and the scripts to 
 radios, give the sample rate and format: `live -s 2000000 -i cs8` for a HackRF at 2 MS/s.
 
 [TESTING.md](TESTING.md) describes the scripts that record and compare with rtl_433.
+`scripts/build-web.sh` rebuilds the decoder used by the viewer in [docs](docs).
 
 ## Sensors
 
