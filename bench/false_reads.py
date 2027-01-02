@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs halfbit on every public recording and lists reads that rtl_433 does not confirm.
 
-usage: bench/false_reads.py [RTL_433_TESTS]      (over an hour)
+usage: bench/false_reads.py [RTL_433_TESTS]      (about 20 minutes)
 """
 import os
 import re

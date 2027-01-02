@@ -14,13 +14,13 @@ Signal strength at which each tool still reads half the messages. Lower is bette
 | Toyota PMV-C210 tyre | −0.8 dB | 8.3 dB | 9.1 dB | 15 | [Toyota_TPMS](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/Toyota_TPMS) |
 | Schrader EG53MA4 tyre | −6.0 dB | 4.9 dB | 10.9 dB | 6 | [Schrader_EG53MA4_TPMS/01](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/Schrader_EG53MA4_TPMS/01), [Schrader_TPMS_SMD3MA4/02](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/Schrader_TPMS_SMD3MA4/02) |
 | Schrader tyre | −5.6 dB | 4.2 dB | 9.8 dB | 54 | [Schrader/01](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/Schrader/01) |
-| GM aftermarket tyre | −5.4 dB | 4.7 dB | 10.1 dB | 1 | [gm_tpms](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/gm_tpms) |
+| GM aftermarket tyre | −5.3 dB | 4.7 dB | 10.0 dB | 1 | [gm_tpms](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/gm_tpms) |
 | Ambient Weather WH31E | −2.7 dB | 7.1 dB | 9.8 dB | 16 | [ambient_weather/04](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/ambient_weather/04), [ambient_weather/06](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/ambient_weather/06) |
 | Fine Offset WH25 | −2.3 dB | 9.4 dB | 11.7 dB | 7 | [fineoffset/fineoffset_wh25](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/fineoffset/fineoffset_wh25) |
 | Fine Offset WH24 | −1.1 dB | 7.3 dB | 8.4 dB | 33 | [fineoffset/fineoffset_wh2303](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/fineoffset/fineoffset_wh2303), [fineoffset/fineoffset_wh24](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/fineoffset/fineoffset_wh24) |
 | Fine Offset WH65B | −1.9 dB | 6.2 dB | 8.1 dB | 13 | [fineoffset/fineoffset_wh65b](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/fineoffset/fineoffset_wh65b) |
-| Acurite Tower | −4.8 dB | 3.3 dB | 8.1 dB | 3 | [acurite/Acurite_592TXR](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/acurite/Acurite_592TXR) |
-| LaCrosse TX141W | −6.4 dB | 3.7 dB | 10.1 dB | 16 | [lacrosse/tx145wsdth](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/lacrosse/tx145wsdth), [lacrosse/tx141w](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/lacrosse/tx141w) |
+| Acurite Tower | −4.6 dB | 3.3 dB | 7.9 dB | 3 | [acurite/Acurite_592TXR](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/acurite/Acurite_592TXR) |
+| LaCrosse TX141W | −6.3 dB | 3.7 dB | 10.0 dB | 16 | [lacrosse/tx145wsdth](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/lacrosse/tx145wsdth), [lacrosse/tx141w](https://github.com/merbanan/rtl_433_tests/tree/d683b6ce5a1b57542c9c8e860ad027b3a1496725/tests/lacrosse/tx141w) |
 <!-- end -->
 
 `weak.py` joins each sensor's recordings, adds noise and counts the messages each tool reads
@@ -56,12 +56,12 @@ the answers, so this compares the two analysers, not the two programs.
 ## False reads
 
 halfbit was run on all 3,509 recordings made at 250,000 samples per second, most of them of other
-devices. It gave 780 reads.
+devices. It gave 781 reads.
 
-- 701 are in recordings where rtl_433 reads the same type of sensor.
+- 714 are in recordings where rtl_433 reads the same type of sensor.
 - 44 are the off-centre recordings above.
-- 20 more are confirmed by rtl_433 once the signal is centred and filtered for it.
-- 14 are not confirmed, but look real: the values make sense, and the packet repeats, comes from a
+- 11 more are confirmed by rtl_433 once the signal is centred and filtered for it.
+- 11 are not confirmed, but look real: the values make sense, and the packet repeats, comes from a
   sensor seen elsewhere in the collection, or is a Toyota frame, which carries its pressure twice.
 - 1 is doubtful, in `lacrosse/tx019t-bv0`.
 
@@ -76,7 +76,7 @@ Ten minutes of plain noise gave none.
     bench/weak.py            # about 15 minutes
     bench/offcentre.py
     bench/modulation.py      # needs RTL_433_SOURCE, a checkout of rtl_433
-    bench/false_reads.py     # over an hour
+    bench/false_reads.py     # about 20 minutes
     bench/plot.py && bench/readme.py
 
 rtl_433 must be installed. If it is not on your path, set `RTL_433` to it. These results used
