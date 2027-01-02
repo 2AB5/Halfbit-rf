@@ -10,6 +10,9 @@ pub struct Packet {
     pub data: Vec<u8>,
 }
 
+/// Samples per second that the decoder is made for.
+pub const RATE: u64 = 250_000;
+
 /// Frequency bins across the sample rate. Bin width must stay well under 1/chip.
 const BINS: usize = 64;
 /// Samples per time step.

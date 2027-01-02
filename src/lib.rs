@@ -7,5 +7,6 @@ pub mod iq;
 pub mod live;
 pub mod protocol;
 pub mod pulses;
+pub mod resample;
 pub mod tones;
 pub mod unit;

@@ -1,4 +1,4 @@
-use halfbit::{analyze, analyze::Report, classify::Modulation, cluster::Cluster, decode, fields, iq, live, protocol, pulses::Keying};
+use halfbit::{analyze, analyze::Report, classify::Modulation, cluster::Cluster, decode, fields, iq, live, protocol, pulses::Keying, resample};
 use std::{
     io::{self, Read},
     path::Path,
@@ -7,11 +7,11 @@ use std::{
 
 const USAGE: &str = "usage:
   halfbit analyze FILE [-s RATE] [--json]
-  halfbit decode FILE [-p SENSOR]
+  halfbit decode FILE [-s RATE] [-p SENSOR]
   halfbit live [-s RATE] [-i FORMAT] [-f HZ] [-g DB] [--tcp HOST:PORT] [--json]
 
 analyze reads a .cu8, .cs8, .cs16 or .cf32 recording.
-decode finds packets in a 250000 samples per second recording.
+decode finds packets in a recording, lowering its rate to 250000 if it is higher.
 live reads samples from standard input, or from an rtl_tcp server with --tcp.
 
   -s  samples per second (default 250000)
@@ -51,17 +51,15 @@ fn main() {
         }
         Some("decode") => {
             let file = args.get(1).unwrap_or_else(|| usage());
-            if fs != 250_000.0 {
-                eprintln!("decode only works at 250000 samples per second");
-                exit(2)
-            }
+            high_enough(rate);
             let wanted = text("-p");
             let chosen: Vec<_> = protocol::ALL.into_iter().filter(|p| wanted.as_ref().is_none_or(|w| w == p.name)).collect();
             if chosen.is_empty() {
                 usage()
             }
             let x = iq::load(Path::new(file)).unwrap_or_else(|e| fail(file, e));
-            for (p, q) in decode::all(&x, fs, &chosen, &Default::default()) {
+            let x = if rate as u64 == decode::RATE { x } else { resample::resample(&x, rate as u64, decode::RATE) };
+            for (p, q) in decode::all(&x, decode::RATE as f32, &chosen, &Default::default()) {
                 packet_json(p, &q);
             }
         }
@@ -81,6 +79,13 @@ fn main() {
             listen(source, fs, named.unwrap_or(iq::Format::Cu8), json);
         }
         _ => usage(),
+    }
+}
+
+fn high_enough(rate: f64) {
+    if rate < decode::RATE as f64 {
+        eprintln!("decoding needs at least {} samples per second", decode::RATE);
+        exit(2)
     }
 }
 
