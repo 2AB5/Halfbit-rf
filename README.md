@@ -45,19 +45,23 @@ sensor. [bench](bench/README.md) has the charts, the sources and the scripts to 
     target/release/halfbit decode recording.cu8      packets from the sensors below
     rtl_sdr -f 433.92M -s 250000 - | target/release/halfbit live
 
+`live` prints packets as they arrive, and the modulation of signals it cannot decode. For other
+radios, give the sample rate and format: `live -s 2000000 -i cs8` for a HackRF at 2 MS/s.
+
 [TESTING.md](TESTING.md) describes the scripts that record and compare with rtl_433.
 
 ## Sensors
 
 `decode` reads tyre sensors from Schrader (two types), Toyota and GM, and weather sensors: LaCrosse
 TX141W, Acurite Tower, Ambient Weather WH31E, and Fine Offset WH24, WH25 and WH65B. It gives each
-packet's raw bytes. The fields are described in [protocol.rs](src/protocol.rs).
+packet's raw bytes and its readings, such as pressure and temperature.
 
 ## Limits
 
 - Ten types of sensor. rtl_433 reads hundreds, so use it for everyday listening.
-- `decode` needs recordings at 250,000 samples per second and takes about two seconds for each
-  second of signal. `live` shows bursts but does not decode them yet.
+- Decoding uses 250 kHz of bandwidth. Higher sample rates are lowered to that, keeping the middle.
+- Tested with recordings at 250,000 samples per second. Other radios and rates have been tried by
+  converting those recordings, not with the radios themselves.
 - Close to its limit it can misread: about 2% of packets from one Schrader type at −5 dB.
 
 ## Credits
