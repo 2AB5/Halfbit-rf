@@ -1,6 +1,7 @@
 use halfbit::{
     decode,
     iq::C32,
+    live::{Event, Receiver},
     protocol::{self, Protocol},
 };
 
@@ -245,5 +246,24 @@ fn damaged_and_empty_input() {
         let (x, _) = recording(p, 20.0, 0.0, 1.0);
         assert!(decode::matched(&x[..10_900], FS, p, &Default::default()).is_empty());
         assert!(decode::matched(&[], FS, p, &Default::default()).is_empty());
+    }
+}
+
+#[test]
+fn live_reads_what_a_recording_holds() {
+    // Packets every 0.14 s land on every side of the steps that live decoding takes.
+    let x: Vec<C32> = (0..20).flat_map(|n| recording(protocol::ALL[n % protocol::ALL.len()], 15.0, 5_000.0, 1.0).0).collect();
+    let whole = decode::all(&x, FS, &protocol::ALL, &Default::default());
+    assert_eq!(whole.len(), 20);
+    for size in [7_000, 65_536, 400_000] {
+        let mut live = Receiver::new(decode::RATE);
+        let mut events: Vec<Event> = x.chunks(size).flat_map(|c| live.push(c)).collect();
+        events.extend(live.finish());
+        let got: Vec<_> = events.iter().filter_map(|e| if let Event::Packet(p, q) = e { Some((p.name, q)) } else { None }).collect();
+        assert_eq!(got.len(), whole.len(), "chunks of {size}");
+        for ((name, g), (p, w)) in got.iter().zip(&whole) {
+            assert_eq!((*name, &g.data), (p.name, &w.data));
+            assert!((g.time_s - w.time_s).abs() < 1e-4);
+        }
     }
 }

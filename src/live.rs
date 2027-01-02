@@ -1,9 +1,13 @@
 use crate::{
     analyze::{analyze_burst, Report},
+    decode::{self, Packet, CHUNK},
     iq::C32,
+    protocol::{self, Protocol},
     pulses::{find_bursts_above, noise_power, trim},
+    resample::Resampler,
 };
 use std::{
+    collections::VecDeque,
     io::{self, Read, Write},
     net::TcpStream,
 };
@@ -76,6 +80,128 @@ impl Live {
         self.held.drain(..keep);
         self.offset += keep as u64;
         out
+    }
+}
+
+/// Decodes samples as they arrive.
+struct Decoder {
+    held: Vec<C32>,
+    /// Stream position of `held[0]`, always a whole number of chunks.
+    offset: usize,
+    /// Packets starting before this have been reported.
+    done: usize,
+    /// Longest packet in samples, rounded up to chunks.
+    tail: usize,
+}
+
+/// Chunks searched at a time.
+const STEP: usize = 4 * CHUNK;
+
+impl Decoder {
+    fn new() -> Decoder {
+        let longest = protocol::ALL.iter().map(|p| p.chips() as f32 * p.chip_us).fold(0.0, f32::max);
+        let tail = ((longest * 1e-6 * decode::RATE as f32) as usize).next_multiple_of(CHUNK);
+        Decoder { held: Vec::new(), offset: 0, done: 0, tail: tail + CHUNK }
+    }
+
+    fn push(&mut self, x: &[C32], out: &mut Vec<(&'static Protocol, Packet)>) {
+        self.held.extend_from_slice(x);
+        while self.offset + self.held.len() >= self.done + STEP + self.tail {
+            self.search(self.done + STEP, out);
+        }
+    }
+
+    fn finish(&mut self, out: &mut Vec<(&'static Protocol, Packet)>) {
+        self.search(usize::MAX, out);
+    }
+
+    /// Report packets that start before `until`, keeping a chunk of what came before them.
+    fn search(&mut self, until: usize, out: &mut Vec<(&'static Protocol, Packet)>) {
+        let fs = decode::RATE as f32;
+        let end = until.saturating_add(self.tail).min(self.offset + self.held.len());
+        for (p, mut q) in decode::all(&self.held[..end - self.offset], fs, &protocol::ALL, &Default::default()) {
+            let at = (q.time_s * fs as f64) as usize + self.offset;
+            q.time_s += self.offset as f64 / fs as f64;
+            if (self.done..until).contains(&at) {
+                out.push((p, q));
+            }
+        }
+        self.done = until;
+        let keep = until.saturating_sub(CHUNK).clamp(self.offset, end);
+        self.held.drain(..keep - self.offset);
+        self.offset = keep;
+    }
+}
+
+pub enum Event {
+    Packet(&'static Protocol, Packet),
+    /// A signal that no decoder recognised, with its start time in seconds.
+    Signal(f64, Report),
+}
+
+/// Takes samples at any rate from `decode::RATE` up, and reports packets and unknown signals.
+pub struct Receiver {
+    resampler: Option<Resampler>,
+    live: Live,
+    decoder: Decoder,
+    /// Signals the decoder has not reached yet.
+    waiting: VecDeque<(f64, Report)>,
+    /// Start and end of recent packets, in seconds.
+    recent: VecDeque<(f64, f64)>,
+}
+
+impl Receiver {
+    pub fn new(rate: u64) -> Receiver {
+        Receiver {
+            resampler: (rate != decode::RATE).then(|| Resampler::new(rate, decode::RATE)),
+            live: Live::new(decode::RATE as f32),
+            decoder: Decoder::new(),
+            waiting: VecDeque::new(),
+            recent: VecDeque::new(),
+        }
+    }
+
+    pub fn push(&mut self, x: &[C32]) -> Vec<Event> {
+        let lowered = self.resampler.as_mut().map(|r| r.push(x));
+        let x = lowered.as_deref().unwrap_or(x);
+        let mut packets = Vec::new();
+        self.waiting.extend(self.live.push(x));
+        self.decoder.push(x, &mut packets);
+        self.sort(packets)
+    }
+
+    pub fn finish(&mut self) -> Vec<Event> {
+        let mut packets = Vec::new();
+        if let Some(r) = &mut self.resampler {
+            let rest = r.finish();
+            self.waiting.extend(self.live.push(&rest));
+            self.decoder.push(&rest, &mut packets);
+        }
+        self.waiting.extend(self.live.finish());
+        self.decoder.finish(&mut packets);
+        self.sort(packets)
+    }
+
+    fn sort(&mut self, packets: Vec<(&'static Protocol, Packet)>) -> Vec<Event> {
+        let fs = decode::RATE as f64;
+        let done = self.decoder.done as f64 / fs;
+        let mut out = Vec::new();
+        for (p, q) in packets {
+            self.recent.push_back((q.time_s, q.time_s + p.chips() as f64 * p.chip_us as f64 * 1e-6));
+            out.push((q.time_s, Event::Packet(p, q)));
+        }
+        let over = |t: f64, r: &Report| t + (r.end - r.start) as f64 / fs;
+        while self.waiting.front().is_some_and(|(t, r)| over(*t, r) < done) {
+            let (t, r) = self.waiting.pop_front().unwrap();
+            if !self.recent.iter().any(|&(a, b)| t < b && a < over(t, &r)) {
+                out.push((t, Event::Signal(t, r)));
+            }
+        }
+        while self.recent.front().is_some_and(|&(_, b)| b + 4.0 * (LONGEST as f64) < done) {
+            self.recent.pop_front();
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into_iter().map(|e| e.1).collect()
     }
 }
 

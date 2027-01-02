@@ -158,7 +158,7 @@ impl Plan {
 }
 
 /// Length of signal searched at a time. Keeps memory flat and the noise floor local.
-const CHUNK: usize = 1 << 16;
+pub(crate) const CHUNK: usize = 1 << 16;
 
 pub fn matched(x: &[C32], fs: f32, p: &'static Protocol, cfg: &Config) -> Vec<Packet> {
     decode(x, fs, &[p], cfg).into_iter().map(|f| f.1).collect()

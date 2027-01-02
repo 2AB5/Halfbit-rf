@@ -10,9 +10,12 @@ const USAGE: &str = "usage:
   halfbit decode FILE [-s RATE] [-p SENSOR]
   halfbit live [-s RATE] [-i FORMAT] [-f HZ] [-g DB] [--tcp HOST:PORT] [--json]
 
-analyze reads a .cu8, .cs8, .cs16 or .cf32 recording.
-decode finds packets in a recording, lowering its rate to 250000 if it is higher.
-live reads samples from standard input, or from an rtl_tcp server with --tcp.
+analyze shows the modulation and timing of each signal in a recording.
+decode finds sensor packets in a recording.
+live does both, from standard input or from an rtl_tcp server with --tcp.
+
+Recordings are .cu8, .cs8, .cs16 or .cf32 files.
+decode and live lower the rate to 250000 and use the middle of the band.
 
   -s  samples per second (default 250000)
   -i  format on standard input: cu8, cs8, cs16 or cf32 (default cu8)
@@ -64,6 +67,7 @@ fn main() {
             }
         }
         Some("live") => {
+            high_enough(rate);
             let named = text("-i").map(|n| iq::Format::named(&n).unwrap_or_else(|| usage()));
             let source: Box<dyn Read> = match text("--tcp") {
                 None => Box::new(io::stdin().lock()),
@@ -76,7 +80,7 @@ fn main() {
                     Box::new(live::connect(&address, &t).unwrap_or_else(|e| fail(&address, e)))
                 }
             };
-            listen(source, fs, named.unwrap_or(iq::Format::Cu8), json);
+            listen(source, rate as u64, named.unwrap_or(iq::Format::Cu8), json);
         }
         _ => usage(),
     }
@@ -89,10 +93,22 @@ fn high_enough(rate: f64) {
     }
 }
 
-fn listen(mut source: Box<dyn Read>, fs: f32, format: iq::Format, json: bool) {
-    let mut stream = live::Live::new(fs);
+fn listen(mut source: Box<dyn Read>, rate: u64, format: iq::Format, json: bool) {
+    let mut receiver = live::Receiver::new(rate);
     let mut raw = vec![0u8; 1 << 16];
     let mut have = 0;
+    let report = |events: Vec<live::Event>| {
+        for e in events {
+            match e {
+                live::Event::Packet(p, q) if json => packet_json(p, &q),
+                live::Event::Packet(p, q) => {
+                    let values: Vec<_> = fields::fields(p, &q.data).iter().map(|f| format!("{} {}", f.name.to_lowercase(), f.text)).collect();
+                    println!("{} at {:.4} s: {}", p.name, q.time_s, values.join(", "));
+                }
+                live::Event::Signal(t, r) => show(&r, t, decode::RATE as f32, json),
+            }
+        }
+    };
     loop {
         match source.read(&mut raw[have..]) {
             Ok(0) => break,
@@ -102,15 +118,11 @@ fn listen(mut source: Box<dyn Read>, fs: f32, format: iq::Format, json: bool) {
         }
         // Reads can end halfway through a sample.
         let whole = have - have % format.size();
-        for (t, r) in stream.push(&format.read(&raw[..whole])) {
-            show(&r, t, fs, json);
-        }
+        report(receiver.push(&format.read(&raw[..whole])));
         raw.copy_within(whole..have, 0);
         have -= whole;
     }
-    for (t, r) in stream.finish() {
-        show(&r, t, fs, json);
-    }
+    report(receiver.finish());
 }
 
 fn packet_json(p: &protocol::Protocol, q: &decode::Packet) {
