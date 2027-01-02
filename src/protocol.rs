@@ -162,7 +162,12 @@ pub static WH65B: Protocol = Protocol { name: "wh65b", deviation_hz: Some(35_000
 pub static WH25: Protocol = Protocol {
     name: "wh25",
     bits: 64,
-    check: |b| b[0] >> 4 == 0xE && sum(&b[..6]) == b[6] && b[..6].iter().fold(0, |a, x| a ^ x).rotate_left(4) == b[7],
+    check: |b| {
+        // Humidity in percent, and pressure in tenths of a hPa, or all ones without a barometer.
+        let air = u16::from_be_bytes([b[4], b[5]]);
+        let possible = b[3] <= 100 && ((3000..=12000).contains(&air) || air == 0xFFFF);
+        b[0] >> 4 == 0xE && possible && sum(&b[..6]) == b[6] && b[..6].iter().fold(0, |a, x| a ^ x).rotate_left(4) == b[7]
+    },
     ..WH24_FRAME
 };
 

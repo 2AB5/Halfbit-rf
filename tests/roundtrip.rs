@@ -207,6 +207,12 @@ fn part_of_a_longer_transmission_is_not_a_packet() {
 }
 
 #[test]
+fn impossible_weather_is_not_a_packet() {
+    // From a doorbell: both checks pass, but the air pressure would be 3584 hPa.
+    assert!(!(protocol::WH25.check)(&[0xE6, 0xAF, 0xFD, 0x3E, 0x8B, 0xFE, 0x59, 0xFF]));
+}
+
+#[test]
 fn overlapping_reads_keep_the_cleanest() {
     // The same protocol listed twice reads the same packet twice.
     let p = &protocol::EG53MA4;
