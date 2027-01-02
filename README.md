@@ -35,6 +35,8 @@ sensor. [bench](bench/README.md) has the charts, the sources and the scripts to 
 - rtl_433 is shown at the best of several settings.
 - The car tests are one car and one type of sensor. The decoder was developed on those recordings
   and on the public collection.
+- The 15 m recording was tuned 0.12 MHz off the sensor, which cost it about 3 dB. With that
+  corrected in software, rtl_433 reads 3 of the 12 and halfbit all 12.
 - Filtered to the sensor's frequency first, rtl_433 reads 10 of the 12.
 - rtl_433's own decoders supply the answers for the last row. 44% is its analyser for unknown
   signals, not its decoders.
